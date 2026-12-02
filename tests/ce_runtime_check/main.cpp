@@ -1,3 +1,12 @@
+#include "RawApexV60CoreMath.h"
+#include "RawApexV70CoreMath.h"
+#include "RawApexV50LockOnLocoAndRilss8.h"
+#include "RawApexV49CameraAndLss7.h"
+#include "RawApexV48GameplayDirector.h"
+#include "RawApexV47LiveBridge.h"
+#include "rt_biomech_physics.h"
+#include "rt_weighted_combat.h"
+#include "rt_fbt_hit_impulse.h"
 // ce_runtime_check: Known-answer & planted-failure verification suite for:
 //   1) Zydis x86-64 member-getter offset extractor (rt_zydis_offsets.cpp)
 //   2) Full spec-compliant glTF 2.0 (.glb) multi-bufferView/index/PBR/embedded-image loader & RAW-MESH meshletizer
@@ -1141,6 +1150,15 @@ int main() {
     raw::audio::RunAudioOutputTests(Check);
     raw::core::RunCoreRuntimeTests(Check);
     raw::pipeline::RunPipelineForgeTests(Check);
+    raw::rt::RunFbtHitImpulseTests(Check);
+    raw::rt::RunBiomechPhysicsTests(Check);
+    raw::rt::RunWeightedCombatTests(Check);
+    raw::v47::RunApexV47RuntimeChecks(Check);
+    raw::v48::RunApexV48RuntimeChecks(Check);
+    raw::v49::RunApexV49RuntimeChecks(Check);
+    raw::v50::RunApexV50RuntimeChecks(Check);
+    raw::v60::RunApexV60CoreRuntimeChecks(Check);
+    raw::v70::RunApexV70CoreRuntimeChecks(Check);
     std::printf("ce_runtime_check: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

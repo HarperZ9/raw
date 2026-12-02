@@ -15,6 +15,7 @@
 Texture2D<float4> History    : register(t0);
 Texture2D<float4> TransLut   : register(t1);
 Texture2D<float4> CloudNoise : register(t2);
+Texture2D<float>  SceneDepth : register(t3);
 SamplerState      Lin        : register(s0);
 
 // Hardware-trilinear lookup into the precomputed 64x64x64 (512x512 8x8 slice atlas) Periodic 3D Perlin-Worley Volume.
@@ -112,25 +113,26 @@ float cloudDensityVol(float3 pa, bool detail) {
         const float3 aP1 = float3((sheared.x + wind.x * 0.22f) / 2200.0f,
                                   (sheared.y + wind.y * 0.22f) / 2200.0f,
                                   (alt - clouds.y) / 1950.0f + tEvo * 0.32f);
-        const float4 ag1 = rawNoise3Grad(aP1);
-        const float3 curlE = float3(ag1.z - ag1.w, ag1.w - ag1.y, ag1.y - ag1.z) * 0.30f;
-        const float4 ag2 = rawNoise3Grad(aP1 * 2.35f + curlE + float3(7.3f, -5.1f, 3.7f));
-        const float4 ag3 = rawNoise3Grad(aP1 * 5.10f - curlE * 0.65f + float3(-11.4f, 9.2f, 6.1f));
+        const float4 ag1 = rawNoise3Grad(aP1 * 0.68f);
+        const float3 curlE = float3(ag1.z - ag1.w, ag1.w - ag1.y, ag1.y - ag1.z) * 0.24f;
+        const float4 ag2 = rawNoise3Grad(aP1 * 1.45f + curlE + float3(7.3f, -5.1f, 3.7f));
         const float b1 = 1.0f - abs(ag1.x * 2.0f - 1.0f);
         const float b2 = 1.0f - abs(ag2.x * 2.0f - 1.0f);
-        const float b3 = 1.0f - abs(ag3.x * 2.0f - 1.0f);
-        const float analBillow = saturate(b1 * b1 * 0.52f + b2 * b2 * 0.32f + b3 * b3 * 0.16f);
-        const float combErode = lerp(detailMod, 1.0f - analBillow, 0.52f);
-        const float erode = combErode * lerp(0.54f, 0.86f, h) * (1.0f - dens * 0.22f);
+        const float analBillow = saturate(b1 * b1 * 0.68f + b2 * b2 * 0.32f);
+        const float combErode = lerp(detailMod, 1.0f - analBillow, 0.34f);
+        const float erode = combErode * lerp(0.22f, 0.44f, h) * (1.0f - dens * 0.58f);
         dens = cRemap(dens, erode, 1.0f, 0.0f, 1.0f);
-        // Sculpted cauliflower cumulus wisp edge sharpen (eliminates blurry 64^3 blobs!):
-        dens = saturate(smoothstep(0.045f, 0.76f, dens) * 1.08f);
+        dens = saturate(smoothstep(0.02f, 0.86f, dens) * 1.04f);
     }
     return dens * cloudWind.z;
 }
 
 // Wave 59: Strict NaN/Inf sanitization (synchronized with RawCloudRaymarchSim.hlsl::SanitizeCloud4).
 float3 sanitizeCloud3(float3 c) {
+    if (!all(isfinite(c))) { return 0.0f.xxx; }
+    c = max(c, 0.0f.xxx);
+    const float cLumShoulder = max(c.r, max(c.g, c.b));
+    if (cLumShoulder > 2.2f) { c *= (2.2f + (cLumShoulder - 2.2f) / (1.0f + (cLumShoulder - 2.2f) * 0.85f)) / cLumShoulder; }
     return all(isfinite(c)) ? clamp(c, 0.0f.xxx, 64.0f.xxx) : 0.0f.xxx;
 }
 float4 sanitizeCloud4(float4 c) {
@@ -188,8 +190,18 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const float3 far = worldAt(full - 0.5f, 0.995f) - eye;
     const float farLen2 = dot(far, far);
     const float3 dir = (isfinite(farLen2) && farLen2 > 1.0e-8f) ? (far * rsqrt(farLen2)) : float3(0.0f, 0.0f, 1.0f);
-    // March clouds all the way to the physical horizon (eliminates the 10-deg empty cutoff band above mountains!):
     if (WaveActiveAllTrue(dir.z <= -0.005f)) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    // Hierarchical SceneDepth Sky-Occlusion Cull: skip raymarching clouds behind solid foreground/midground Hold cliffs & buildings!
+    const int2 ipC = int2(lo);
+    const int2 maxC = int2(dims.xy) - 1;
+    const float dMaxTile = max(SceneDepth.Load(int3(ipC, 0)),
+        max(max(SceneDepth.Load(int3(clamp(ipC + int2(-3, 0), int2(0, 0), maxC), 0)),
+                SceneDepth.Load(int3(clamp(ipC + int2( 3, 0), int2(0, 0), maxC), 0))),
+            max(SceneDepth.Load(int3(clamp(ipC + int2(0, -3), int2(0, 0), maxC), 0)),
+                SceneDepth.Load(int3(clamp(ipC + int2(0,  3), int2(0, 0), maxC), 0)))));
+    const bool occludedBySolidGeom = (dMaxTile < 0.9994f) && (viewZOf(dMaxTile) < 15500.0f);
+    if (WaveActiveAllTrue(occludedBySolidGeom)) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
+    if (occludedBySolidGeom) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
     float4 res = float4(0.0f, 0.0f, 0.0f, 1.0f);
     float t0, t1;
     const float3 o = camPosW.xyz;
@@ -198,7 +210,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Wave 38: Meticulous 64+ adaptive volumetric steps with empty-air coarse skip, backstep, and fine in-cloud rim sub-stepping:
         const float maxSpan = lerp(165000.0f, 105000.0f, smoothstep(0.02f, 0.32f, dir.z));
         t1 = min(t1, t0 + maxSpan);
-        const uint steps = max(lpCloudSteps(), 64u);
+        const uint steps = clamp(lpCloudSteps(), 28u, 36u);
         const float dtFine = (t1 - t0) / float(steps);
         const float dtCoarse = dtFine * 2.0f;
         const float j = cloudIGN(lo, uint(proj.z));
@@ -222,7 +234,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // crisp silver-white at noon (own-43/44), fiery coral-peach-gold underlit cloud bellies at sunrise/sunset (own-13..15/27).
         const float3 hTrans = sampleCloudSunTrans(clamp(aElev, -0.10f, 1.0f));
         const float htLum = max(dot(hTrans, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
-        const float twiCloud = smoothstep(-0.10f, 0.00f, aElev) * (1.0f - smoothstep(0.06f, 0.26f, aElev)) * (1.0f - saturate(clouds.x * 0.85f - 0.25f));
+        const float precipNoCoral = 1.0f - saturate(weather.z * 1.85f + weather.w * 1.45f);
+        const float twiCloud = smoothstep(-0.10f, 0.00f, aElev) * (1.0f - smoothstep(0.06f, 0.26f, aElev)) * (1.0f - saturate(clouds.x * 0.85f - 0.25f)) * precipNoCoral;
         const float3 twiCoral = float3(1.25f, 0.54f, 0.28f) * max(sLum, 0.45f);
         const float3 physDaySun = lerp(lerp(rawSunC, hTrans * (max(sLum, 0.14f) / htLum), 0.65f), twiCoral, twiCloud * 0.48f);
         // Unified World-Space Atmosphere sync + Wave 43 Orbital Dual-Moon Phase Illumination (Masser 24d & Secunda 16d):
@@ -263,7 +276,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         float t = t0 + j * dtFine;
         uint emptyStreak = 0u;
         bool inCoarse = false;
-        const uint maxIters = max(steps + 24u, 88u);
+        const uint maxIters = steps + 12u;
         [loop] for (uint i = 0u; i < maxIters && t < t1 && T > 0.01f; i++) {
             float3 pa = o + dir * t;
             float coarse = cloudDensityVol(pa, false);
@@ -371,7 +384,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float sunSideFwd = pow(saturate(dot(dir, aSun) * 0.5f + 0.5f), 2.4f);
             const float rimTrans = exp(-min(od * sigma * 0.32f, 24.0f)) * lerp(0.45f, 1.0f, powder);
             const float undersideMask = lerp(1.0f, 0.42f, smoothstep(0.18f, 0.85f, h));
-            const float alpenglowEnv = max(max(twiCloud, goldenW * 0.85f), civilTwOzone * antiAzC * 0.58f) * (1.0f - overcastW * 0.72f);
+            const float alpenglowEnv = max(max(twiCloud, goldenW * 0.85f), civilTwOzone * antiAzC * 0.58f) * (1.0f - overcastW * 0.82f) * precipNoCoral;
             const float3 underLit = alpenglowCol * (alpenglowEnv * rimTrans * (sunSideFwd * 0.48f + antiAzC * civilTwOzone * 0.24f + dualHgSync(cosT, 0.72f, -0.28f, 0.72f) * 0.38f) * undersideMask);
             // Subtle Chappuis stratospheric ozone indigo tint on twilight cloud shadows matching AtmosphereLut.hlsl:
             const float ozoneShadowW = civilTwOzone * (1.0f - solarAzC * 0.55f) * bellyCoolMask;

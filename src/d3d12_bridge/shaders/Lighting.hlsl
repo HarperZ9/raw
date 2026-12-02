@@ -11,6 +11,10 @@
 // the engine's real-time AO on the ambient term. The fog runs after (LightFog.hlsl).
 // Original work, MIT.
 #include "LightingCommon.hlsli"
+#include "RawNeuralBc7Synthesizer8x8.hlsli"
+#include "RawParrySparksAndRiposte3D.hlsli"
+#include "RawWeaponTrailAndElementalArcs3D.hlsli"
+#include "RawLockOnReticleAndPoiseHud.hlsli"
 #include "Weather.hlsli"
 #include "CloudCommon.hlsli"
 #include "StrataBRDF.hlsli"
@@ -28,6 +32,10 @@
 #include "RawDecals3D.hlsli"
 #include "RawSeasonsThermals.hlsli"
 #include "RawWeathering.hlsli"
+#include "RawBldNeuralRadianceCache.hlsli"
+#include "RawHydrologyApex24.hlsli"
+#include "RawClusterMs69View40.hlsli"
+#include "RawHoldDungeonBiomeOptics.hlsli"
 
 Texture2D<float>  Depth   : register(t0);
 Texture2D<float4> Normal  : register(t1);
@@ -293,6 +301,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         if (flags.w == 10u) { return float4(1.0f, 0.0f, 1.0f, game.a); }
         if (flags.w == 28u) { return float4(0.04f, 0.06f, 0.12f, game.a); }
         if (flags.w == 29u) { return float4(0.02f, 0.04f, 0.10f, game.a); }
+        if (flags.w == 37u || flags.w == 38u || flags.w == 39u || flags.w == 40u) { return float4(0.025f, 0.042f, 0.115f, game.a); }
         if (flags.w == 30u || flags.w == 31u || flags.w == 32u || flags.w == 34u || flags.w == 35u || flags.w == 36u) {
             return float4(0.03f, 0.04f, 0.06f, game.a);
         }
@@ -360,6 +369,16 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         }
         if (flags.w == 30u) { return float4(saturate(RtVis.Load(ip).x), 0.0f, 1.0f, game.a); }
         if (flags.w == 31u) { return float4(0.08f, 0.0f, 0.08f, game.a); }
+        if (flags.w == 37u || flags.w == 38u || flags.w == 39u || flags.w == 40u) {
+            const float dSky37 = Depth.Load(ip);
+            if (dSky37 >= 0.9999f) { return float4(0.025f, 0.042f, 0.115f, game.a); }
+            const float3 pFar37 = worldAt(at.xy, dSky37);
+            const float3 c37 = (flags.w == 38u)
+                ? renderBldE8ClipmapCascades38(pFar37, float3(0.0f, 0.0f, 1.0f), viewZOf(dSky37))
+                : ((flags.w == 40u) ? renderBldClusterMs69View40(pFar37, float3(0.0f, 0.0f, 1.0f), normalize(-pFar37), viewZOf(dSky37)) : ((flags.w == 39u) ? renderBldSerCoopVecGi39(pFar37, float3(0.0f, 0.0f, 1.0f), normalize(-pFar37), 0.35f, viewZOf(dSky37))
+                : renderBldE8RadianceHeatmap37(pFar37, float3(0.0f, 0.0f, 1.0f), viewZOf(dSky37))));
+            return float4(c37, game.a);
+        }
         if (flags.w == 32u || flags.w == 34u) { return float4(Albedo.Load(ip).rgb * 0.16f, game.a); }
         if (flags.w == 35u) {
             const float zLod35 = max(viewZOf(d), 1.0f);
@@ -386,6 +405,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const bool isEye = base == 12u;
     const bool isSkinnedActor = base == 14u;   // Wave 63 Contract: Skinned Actor / Creature / Fur / Clothing
     // Unlock full physically-based PBR shading for Skin (10), Hair (11), Eyes (12), and Skinned Actor/Creature/Cloth (14)!
+    if ((flags.w == 37u || flags.w == 38u) && (base == 0u || d >= 0.9999f)) {
+        return float4(0.025f, 0.042f, 0.115f, game.a);
+    }
     if (base == 0u || (base >= 7u && !skin && !isHair && !isEye && !isSkinnedActor) || (cls & 128u) != 0u) {
         if (flags.w == 1u) {
             const float3 nEff = worldNormal(Normal.Load(ip));
@@ -402,6 +424,13 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         }
         if (flags.w == 33u) { return float4(debugHdrEnergyHeatmap(game.rgb), game.a); }
         if (flags.w == 34u || flags.w == 35u || flags.w == 36u) { return float4(0.04f, 0.05f, 0.07f, game.a); }
+        if (base == 0u && sunColour.w > 0.5f && flags.w == 0u) {
+            const float zSkyStrip = viewZOf(d);
+            const float3 pSkyRel = worldAt(at.xy, d) - eyeAt();
+            if (zSkyStrip > 16000.0f && pSkyRel.z > zSkyStrip * 0.02f) {
+                return float4(game.rgb, -2.0f); // Sentinel: distant vanilla sky-strip mesh -> replace in LightFog!
+            }
+        }
         return game;
     }
 
@@ -468,7 +497,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     s.wrap = skin && !match ? float3(0.36f, 0.16f, 0.08f) : (isHair && !match ? float3(0.16f, 0.12f, 0.08f) : 0.0f.xxx);
     // Wave 89 Defect B + Autumn fix: distinguish living green (+1), golden autumn (-1), and frosted winter twigs (0)!
     const bool isLivingGreenFoliage = (albedo.g > albedo.r * 1.04f && albedo.g > albedo.b * 1.08f && albedo.g > 0.024f);
-    const bool isAutumnWarmFoliage  = (!isLivingGreenFoliage && albedo.r > albedo.b * 1.15f && albedo.r >= albedo.g * 0.96f && albedo.r > 0.030f);
+    const bool isAutumnWarmFoliage  = (!isLivingGreenFoliage && albedo.r > albedo.b * 1.05f && albedo.r >= albedo.g * 0.90f && albedo.r > 0.006f);
+    const float folAuthLum          = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
+    const bool isSnowFrostFoliage   = (!isLivingGreenFoliage && !isAutumnWarmFoliage)
+                                   && ((weather.z > 0.08f || seasonThermal0.x > 0.05f || uint(waterB.w + 0.5f) == 4u)
+                                       || (folAuthLum > 0.30f && albedo.b >= albedo.r * 0.94f));
     s.greenFoliage = isLivingGreenFoliage ? 1.0f : (isAutumnWarmFoliage ? -1.0f : 0.0f);
     // Wave 64: Classify living green pine saplings/shrubs rendered under base==1u AND vertical warm-brown tree bark
     // at fs() scope so BOTH bark shadow-floor protection AND pine chalk-bleach protection run consistently across every pass!
@@ -556,8 +589,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         ng = length(ng) > 1.0e-6f ? normalize(ng) : s.n;
         if (dot(ng, s.n) < 0.0f) { ng = -ng; }
         wet = wetAt(p, s.n, ng, sv);
-        // Native Seasons (waterB.w: 0 Auto, 1 Spring, 2 Summer, 3 Autumn, 4 Winter).
         const uint season = uint(waterB.w + 0.5f);
+        const float holdClimateSnow = rawEvalHoldSnowClimateGate(p + camPosW.xyz, weather.z, season);
+        wet.snow *= holdClimateSnow;
         if (season == 4u) {
             const float winMask = saturate((s.n.z - 0.42f) * 2.4f) * (0.45f + 0.55f * sv);
             wet.snow = max(wet.snow, winMask * 0.90f);
@@ -653,8 +687,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                     seasonThermal0, seasonThermal1, fireHeat01,
                     wet.wet, wet.puddle, phenology1.w);
                 // 1) Seasonal snowpack accumulation with metamorphic albedo/roughness aging (0 when seasonThermal0.x <= 0.005!):
-                if (seasonThermal0.x > 0.005f && st.snowCov01 > 0.01f && !isGreenPine) {
-                    const float sMix = st.snowCov01 * smoothstep(8000.0f, 300.0f, z);
+                if (seasonThermal0.x * holdClimateSnow > 0.005f && st.snowCov01 > 0.01f && !isGreenPine) {
+                    const float sMix = st.snowCov01 * holdClimateSnow * smoothstep(8000.0f, 300.0f, z);
                     albedo  = lerp(albedo, st.snowAlbedo, sMix * 0.88f);
                     s.alpha = lerp(s.alpha, st.snowRoughness, sMix * 0.85f);
                     s.f0    = lerp(s.f0, 0.018f, sMix * 0.80f);
@@ -668,7 +702,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                     wet.snow *= (1.0f - st.fireMeltRing01);
                     wet.wet   = max(wet.wet, max(st.fireMeltRing01 * 0.82f, st.slushRim01 * 0.78f) * max(snowHere, 0.35f));
                     albedo    = lerp(albedo, float3(0.13f, 0.11f, 0.095f), st.fireMeltRing01 * snowHere * 0.78f);
-                    albedo    = lerp(albedo, float3(0.42f, 0.52f, 0.62f),  st.slushRim01 * snowHere * 0.48f);
+                    albedo    = lerp(albedo, float3(0.30f, 0.31f, 0.33f),  st.slushRim01 * snowHere * 0.48f);
                     s.alpha   = lerp(s.alpha, 0.14f, max(st.fireMeltRing01, st.slushRim01) * snowHere * 0.78f);
                     lobe      = lobe || (max(st.fireMeltRing01, st.slushRim01) * snowHere > 0.15f);
                 }
@@ -719,7 +753,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 wet.snow *= (1.0f - meltMask);
                 wet.wet   = max(wet.wet, max(meltMask * 0.82f, slushRing * 0.75f));
                 albedo    = lerp(albedo, float3(0.14f, 0.12f, 0.10f), meltMask * natSnowMelt * 0.78f);
-                albedo    = lerp(albedo, float3(0.44f, 0.54f, 0.64f), slushRing * natSnowMelt * 0.45f);
+                albedo    = lerp(albedo, float3(0.31f, 0.32f, 0.34f), slushRing * natSnowMelt * 0.45f);
                 s.alpha   = lerp(s.alpha, 0.15f, max(meltMask, slushRing) * max(natSnowMelt, wet.snow) * 0.75f);
             }
             // Wave 80: Porosity-Coupled Wet-Stone / Mud / Wood Albedo Darkening & Micro-Normal Water-Film Smoothing:
@@ -781,20 +815,20 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // so walking across Bleak Falls Barrow / Windhelm / High Hrothgar ALWAYS carves deep shaded 3D snow trenches & berms!
         const float aMinS = min(albedo.r, min(albedo.g, albedo.b));
         const float aMaxS = max(albedo.r, max(albedo.g, albedo.b));
-        const float permSnowGround = (base == 4u || base == 1u)
-            ? smoothstep(0.15f, 0.32f, aMinS) * (1.0f - smoothstep(0.08f, 0.22f, aMaxS - aMinS)) * smoothstep(0.32f, 0.70f, s.n.z)
+        const float permSnowGround = ((base == 4u || base == 1u) && holdClimateSnow > 0.25f)
+            ? smoothstep(0.28f, 0.46f, aMinS) * (1.0f - smoothstep(0.05f, 0.14f, aMaxS - aMinS)) * smoothstep(0.38f, 0.74f, s.n.z) * holdClimateSnow
             : 0.0f;
         if ((base == 4u || base == 1u) && z < 1600.0f && s.n.z > 0.38f) {
             const float2 simUv = frac((p.xy + camPosW.xy) / 2048.0f);
             const float4 wf = WorldField.SampleLevel(Lin, simUv, 0.0f);
-            const float simSnow = wf.a;
+            const float simSnow = wf.a * holdClimateSnow;
             const float simWet = wf.b;
-            const float sL = WorldField.SampleLevel(Lin, frac(simUv + float2(-1.0f / 512.0f, 0.0f)), 0.0f).a;
-            const float sR = WorldField.SampleLevel(Lin, frac(simUv + float2( 1.0f / 512.0f, 0.0f)), 0.0f).a;
-            const float sD = WorldField.SampleLevel(Lin, frac(simUv + float2(0.0f, -1.0f / 512.0f)), 0.0f).a;
-            const float sU = WorldField.SampleLevel(Lin, frac(simUv + float2(0.0f,  1.0f / 512.0f)), 0.0f).a;
             const float activeSnowMask = max(permSnowGround, weather.z > 0.04f ? saturate(simSnow) : 0.0f);
             if (activeSnowMask > 0.06f) {
+                const float sL = WorldField.SampleLevel(Lin, frac(simUv + float2(-1.0f / 512.0f, 0.0f)), 0.0f).a;
+                const float sR = WorldField.SampleLevel(Lin, frac(simUv + float2( 1.0f / 512.0f, 0.0f)), 0.0f).a;
+                const float sD = WorldField.SampleLevel(Lin, frac(simUv + float2(0.0f, -1.0f / 512.0f)), 0.0f).a;
+                const float sU = WorldField.SampleLevel(Lin, frac(simUv + float2(0.0f,  1.0f / 512.0f)), 0.0f).a;
                 const float snowFade = smoothstep(1600.0f, 160.0f, z);
                 const float slopeSnow = smoothstep(0.38f, 0.75f, s.n.z);
                 const float avgNeighbor = (sL + sR + sD + sU) * 0.25f;
@@ -830,9 +864,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float snowAmt = max(wet.snow, natSnow);
         const float mudAmt = (base == 4u && weather.w > 0.08f) ? max(wet.wet, wet.puddle) * (1.0f - snowAmt) : 0.0f;
         // Sculpt a puffy rounded snow lip normal + glacial blue subsurface rim wherever snow blankets bare rock/logs!
-        if ((base == 1u || base == 4u) && z < 2400.0f) {
+        if ((base == 1u || base == 4u) && snowAmt > 0.16f && snowAmt < 0.88f && z < 1600.0f) {
             const float sDx = ddx(snowAmt), sDy = ddy(snowAmt);
-            const float rimBand = saturate(snowAmt * (1.0f - snowAmt) * 4.0f) * smoothstep(2400.0f, 180.0f, z);
+            const float rimBand = smoothstep(0.18f, 0.45f, snowAmt) * (1.0f - smoothstep(0.55f, 0.86f, snowAmt)) * smoothstep(1600.0f, 180.0f, z);
             if (rimBand > 0.04f) {
                 const float3 dpxS = ddx(p), dpyS = ddy(p);
                 const float3 lipGrad = normalize(dpxS * sDx + dpyS * sDy + float3(0.0f, 0.0f, 1.0e-4f));
@@ -923,21 +957,24 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 // Wave 89 Autumn fix: Golden Rift birch/aspen leaves & warm bronze bushes keep vibrant sunlit amber-gold hue!
                 const float3 goldTint = float3(1.16f, 0.96f, 0.70f) * lerp(0.90f, 1.10f, crownDepthAo);
                 albedo = saturate(albedo * lerp(1.0f.xxx, goldTint, fFade * 0.55f));
-            } else {
-                // Wave 90 Defect B Refinement: Bright crystalline white hoarfrost rime + cold rim scatter on winter twigs!
+            } else if (isSnowFrostFoliage) {
+                // Genuine snow/winter-frosted twigs: bright crystalline white hoarfrost rime!
                 const float frostSparkle = smoothstep(0.54f, 0.86f, cNoise(wpF * 0.62f + float3(3.7f, 11.1f, 5.3f)));
                 const float snowBiomeW   = saturate(weather.z * 1.35f + smoothstep(0.05f, 0.25f, wet.snow) + (seasonF == 4u ? 1.0f : 0.0f));
-                const float frostRimeW   = saturate(0.42f + 0.50f * snowBiomeW) * fFade;
+                const float frostRimeW   = saturate(0.28f + 0.62f * snowBiomeW) * fFade;
                 const float3 hoarWhite   = float3(0.76f, 0.80f, 0.86f) * lerp(0.88f, 1.08f, saturate(s.n.z * 0.5f + 0.5f));
                 albedo = saturate(lerp(albedo, max(albedo, hoarWhite), frostRimeW * 0.68f) + float3(0.095f, 0.105f, 0.120f) * frostSparkle * fFade);
+            } else {
+                // Dry woody tundra shrubs, heather & weathered stems in snow-free biomes (zero blue hoarfrost paint!):
+                const float3 dryShrubTint = float3(1.06f, 0.98f, 0.88f) * lerp(0.84f, 1.08f, crownDepthAo);
+                albedo = saturate(albedo * lerp(1.0f.xxx, dryShrubTint, fFade * 0.45f));
             }
             // Wave 39 + Wave 64 + Wave 90 Live Seasonal Botanical Phenology (RawSeasonsThermals.hlsli):
             // Strictly gate evergreen dark-green albedo cap on genuinely living green conifers so snow-frosted winter
             // twigs in Windhelm stay bright crystalline white/silver instead of clamping to (0.22, 0.34, 0.19) dark olive!
             const bool hasLivePhen = (sunColour.w > 0.5f)
                 && ((phenology0.x + phenology0.y + phenology0.z + phenology0.w + phenology1.x + phenology1.y) > 0.01f);
-            const bool activeSnowFrost = (weather.z > 0.08f || seasonThermal0.x > 0.05f || seasonF == 4u
-                || (seasonThermal0.y > 0.05f && seasonThermal0.w < -1.5f));
+            const bool activeSnowFrost = (!isLivingGreenFoliage && (weather.z > 0.18f || seasonF == 4u)) || (weather.z > 0.38f && wet.snow > 0.32f);
             if (isLivingGreenFoliage) {
                 if (hasLivePhen) {
                     const bool isEvergreenConifer = (base == 1u) || (albedo.g < 0.26f && albedo.b >= albedo.r * 0.65f);
@@ -957,9 +994,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 }
             } else if (isAutumnWarmFoliage) {
                 albedo = min(albedo, float3(0.66f, 0.54f, 0.28f));
-            } else {
+            } else if (isSnowFrostFoliage) {
                 // Frosted winter twigs: crisp crystalline hoarfrost albedo ceiling (ZERO dark olive clamp!)
                 albedo = min(albedo, float3(0.86f, 0.90f, 0.96f));
+            } else {
+                albedo = min(albedo, float3(0.56f, 0.52f, 0.46f));
             }
         }
     }
@@ -1061,7 +1100,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // (-vTan), guarded by linear view-Z plane prediction (works at steep grazing angles on close walls & roads where
     // raw non-linear |Depth - d| < 0.0006 previously aborted on step 0!), displacing Albedo & Normal up to 22px,
     // plus strong heightfield micro-normal reconstruction, crevice AO, and 10-step directional relief self-shadowing.
-    if (!match && !isActorFeat && !isActorCloth && base != 5u && z < 2600.0f) {
+    if (!match && !isActorFeat && !isActorCloth && base != 5u && z < 1400.0f) {
         const float distFade = saturate(1.0f - z / 2600.0f) * (base == 2u ? 0.25f : 1.0f);
         const int2 dimMax = max(int2(dims.xy) - int2(1, 1), int2(0, 0));
         const float3 lw = float3(0.2126f, 0.7152f, 0.0722f);
@@ -1084,7 +1123,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         float hFinal = useRealHeight ? saturate(sp.y) : saturate((dot(albedo, lw) - 0.05f) * 2.35f);
         // Keep 16-step Steep POM strictly on authored _p.dds heightmaps (base==6) and cobblestone terrain (base==4):
         // never displace smooth ceramic jugs, furniture, or ashlar stone walls (base==1) by painted luminance!
-        if ((base == 4u || useRealHeight) && z < 1500.0f) {
+        if ((useRealHeight || (base == 4u && z < 620.0f)) && z < 1100.0f) {
             const float pomFade = saturate(1.0f - z / 1500.0f) * (useRealHeight ? 0.95f : (base == 4u ? 0.85f : 0.48f));
             const float nvPom = max(abs(dot(s.n, s.v)), 0.35f);
             // Restrained physical relief depth: 2.6u (max 6px) on general wood/stone (no spiky wood planks or fuzzy hearths),
@@ -1099,11 +1138,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             if (rayLen > 0.45f) {
                 // Feature 3: Adaptive 16-step Steep POM + 4-step sub-pixel binary refinement (eliminates grazing stepping).
                 float curLayer = 1.0f;
-                const float dLayer = 1.0f / 16.0f;
+                const float dLayer = 1.0f / 8.0f;
                 float2 curOff = 0.0f.xx;
                 const float2 dOff = vRayPx * dLayer;
                 bool hitPom = false;
-                [unroll] for (int st = 0; st < 16; st++) {
+                [unroll] for (int st = 0; st < 8; st++) {
                     curOff += dOff;
                     curLayer -= dLayer;
                     const float2 pSample = clamp(px + curOff, float2(1.0f, 1.0f), dims.xy - 2.0f);
@@ -1178,7 +1217,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float microSlope = saturate(length(float2(gx, gy)) * 1.4f);
         s.alpha = clamp(s.alpha + (microSlope - 0.15f) * 0.10f * distFade, 0.05f, 0.95f);
         // Feature 4: 8-step directional POM relief self-shadowing (gentle on base==1 so ashlar stone walls stay clean):
-        if ((base == 4u || useRealHeight || (base == 1u && z < 900.0f)) && z < 1800.0f && (sunDir.w > 0.5f || flags.y > 0u)) {
+        if (useRealHeight && z < 1100.0f && (sunDir.w > 0.5f || flags.y > 0u)) {
             const float pomFade = saturate(1.0f - z / 1800.0f) * (useRealHeight ? 0.92f : (base == 4u ? 0.80f : 0.35f));
             float3 pomLDir = sunDir.xyz;
             if (sunDir.w <= 0.5f && flags.y > 0u) {
@@ -1311,11 +1350,13 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Wave 89 Defect D fix: NEVER apply glacial ice overlay (evalFrostGlacier3D) to exterior base==1u
         // painted wooden barns (Whiterun stables) or cool-grey barrels (Riften)! Exterior glaciers use base==2u/6u
         // (EnvMap/Parallax ice); interior ice caverns (Septimus Signus) use !isExterior (sunColour.w < 0.5).
-        if (((sunColour.w < 0.5f && (base == 1u || base == 2u)) || base == 2u || base == 6u) && z < 12000.0f) {
-            const float blueIce = saturate((albedo.b - albedo.r * 1.04f) * 4.8f) * smoothstep(0.16f, 0.44f, albedo.b);
-            const float caveIce = (sunColour.w < 0.5f && (base == 2u || base == 1u))
-                ? smoothstep(0.24f, 0.52f, albedo.b) * saturate((albedo.b - albedo.r * 0.88f) * 4.0f) : 0.0f;
-            iceMask = max(blueIce, caveIce) * (1.0f - wet.snow * 0.78f) * saturate(1.0f - z / 12000.0f);
+        if ((base == 2u || base == 6u) && !isActorFeat && !isActorCloth && z < 12000.0f) {
+            const float minRG = min(albedo.r, albedo.g);
+            const float extGlacier = (sunColour.w > 0.5f && (wet.snow > 0.22f || weather.z > 0.15f))
+                ? saturate((albedo.b - albedo.r * 1.18f) * 5.2f) * smoothstep(0.34f, 0.58f, minRG) : 0.0f;
+            const float intIceCave = (sunColour.w < 0.5f && base == 2u)
+                ? saturate((albedo.b - albedo.r * 1.22f) * 5.2f) * smoothstep(0.38f, 0.62f, minRG) : 0.0f;
+            iceMask = max(extGlacier, intIceCave) * (1.0f - wet.snow * 0.78f) * saturate(1.0f - z / 12000.0f);
         }
         // Uniform-flow 3D relief decal pass (quad-safe ddx/ddy for meniscus rims, frost veins, scorch fissures & impact cracks):
         const float prevDecalMask = s.mask;
@@ -1330,6 +1371,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Wave 41 Live 3D Dynamic Combat & Elemental Impact Decals (blood splatters, stone chips, cooling scorches,
         // frost ice patches & vitrified shock Lichtenberg burns streamed live from RAW_GetImpactDecals):
         if (!isActorFeat && z < 4500.0f) {
+            decalEmit += rawEvalParryClashSurfaceLight(p + camPosW.xyz, s.n) + rawEvalWeaponArcSurfaceLight(p + camPosW.xyz, s.n);
             const RawImpactDecalResult imp = evalDynamicImpactDecals3D(p + camPosW.xyz, s.n, impactDecalPosR, impactDecalMeta);
             const float actorGate = isActorCloth ? (imp.bloodMask * 0.55f) : 1.0f;
             const float impAlbW = saturate(imp.albedoBlend * actorGate);
@@ -1397,7 +1439,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // Matches each center top-3 light ID (rIdx.x/y/z) across ALL 3 neighbor slots (nIdx.x/y/z) AND adds
     // 4 outer cardinal radius-2 taps on sun shadow (rv.x) so multi-tap PCSS sun penumbras are silky-smooth
     // and rock-solid across both stationary frames and cam_sweep camera motion!
-    if (rt) {
+    const bool waveSunUniform = rt && (rIdx.x == 0u) &&
+        (WaveActiveAllTrue(rv.x > 0.985f) || WaveActiveAllTrue(rv.x < 0.015f));
+    if (rt && !waveSunUniform) {
         rv = all(isfinite(rv)) ? saturate(rv) : 1.0f.xxxx;
         float4 pvSum = rv * 2.25f;
         float4 pvW = 2.25f.xxxx;
@@ -1509,9 +1553,21 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float ssSun = screenShadow(p + lift, sunDir.xyz, tune.w, 0.02f, jit, 12u);
             sunShadow *= lerp(ssSun, 1.0f, silEdgeAtten);
         }
-        // Pure Native Hardware DXR 1.2 Sun Shadows on exterior world geometry (and 72% hardware DXR blend on skinned actors!):
+        // Pure Native Hardware DXR 1.2 Sun Shadows on exterior world geometry, with 5-tap cross-filtered
+        // dermal self-shadow floor on skinned actors (eliminates low-poly BLAS triangle seams on bare shoulders!):
         if (rt && sunColour.w > 0.5f) {
-            sunShadow = (!isActorFeat && !isActorCloth) ? rv.x : lerp(m4.x, rv.x, 0.72f);
+            if (!isActorFeat && !isActorCloth) {
+                sunShadow = rv.x;
+            } else {
+                const int2 dimMaxRt = max(int2(dims.xy) - 1, int2(0, 0));
+                const float rvCross = (rv.x * 2.0f
+                    + RtVis.Load(int3(clamp(ip.xy + int2( 2,  0), int2(0, 0), dimMaxRt), 0)).x
+                    + RtVis.Load(int3(clamp(ip.xy + int2(-2,  0), int2(0, 0), dimMaxRt), 0)).x
+                    + RtVis.Load(int3(clamp(ip.xy + int2( 0,  2), int2(0, 0), dimMaxRt), 0)).x
+                    + RtVis.Load(int3(clamp(ip.xy + int2( 0, -2), int2(0, 0), dimMaxRt), 0)).x) * (1.0f / 6.0f);
+                const float actorVis = lerp(m4.x, rvCross, isActorFeat ? 0.50f : 0.65f);
+                sunShadow = isActorFeat ? lerp(0.56f, 1.0f, actorVis) : lerp(0.36f, 1.0f, actorVis);
+            }
         }
         if (!match && sunColour.w > 0.5f && (flags.x & FLAG_CLOUDS) != 0u) {
             cloudTransL = pow(saturate(cloudShadow(p + camPosW.xyz)), 1.25f);
@@ -1589,17 +1645,18 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             spec += dirCol * hair3Lobe * lerp(0.18f, 1.0f, sunShadow);
         }
         if (skin && !match) {
-            // Dual-lobe character skin shading (Callisto Protocol / SKN-09 + Wave 63 smooth Gaussian terminator):
-            // C-infinity Gaussian terminator SSS eliminates sharp blotchy cheek/nose cusp bands on NPC faces!
+            // Dual-lobe character skin shading (Callisto Protocol / SKN-09 + smooth dermal horizon rolloff):
             const float nlSk = dot(s.n, sunDir.xyz);
-            const float termBand = exp(-nlSk * nlSk * 4.5f) * (0.28f + 0.72f * sunShadow);
-            diff += dirCol * float3(0.18f, 0.078f, 0.046f) * termBand;
+            const float nlSmooth = smoothstep(-0.18f, 0.36f, nlSk);
+            const float termBand = exp(-nlSk * nlSk * 3.8f) * (0.34f + 0.66f * sunShadow);
+            diff += dirCol * float3(0.16f, 0.072f, 0.044f) * termBand;
             const float3 hSkin = rawSafeHalfVec(s.v, sunDir.xyz, s.n);
             const float nhSk = saturate(dot(s.n, hSkin));
-            const float ddSk = max(nhSk * nhSk * (0.0484f - 1.0f) + 1.0f, 1.0e-4f);
-            const float dSk = 0.0484f / (PI * ddSk * ddSk);
+            const float ddSk1 = max(nhSk * nhSk * (0.062f - 1.0f) + 1.0f, 1.0e-4f);
+            const float ddSk2 = max(nhSk * nhSk * (0.260f - 1.0f) + 1.0f, 1.0e-4f);
+            const float dSk = (0.062f / (PI * ddSk1 * ddSk1)) * 0.28f + (0.260f / (PI * ddSk2 * ddSk2)) * 0.72f;
             const float fSk = 0.028f + 0.972f * pow(1.0f - saturate(dot(s.v, hSkin)), 5.0f);
-            spec += dirCol * (min(dSk * fSk * 0.16f, 1.3f) * sunShadow * max(nlSk, 0.0f));
+            spec += dirCol * (min(dSk * fSk * 0.13f, 0.52f) * sunShadow * nlSmooth);
         }
         // Physical Character Eye Cornea Wetness + Iris Caustic Catchlight (base == 12u, SKN-09):
         if (base == 12u && !match) {
@@ -1808,7 +1865,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // Exteriors: ray-traced sky visibility (RtSky.cpp). Interiors (!match): local SM6.9 RayQuery RTAO from RtShadow.hlsl.
     const bool isExterior = sunColour.w > 0.5f;
     const float rawSkyVis = rt && (flags.x & FLAG_SKY) != 0u && (isExterior || !match) ? RtIdx.Load(ip).w : 1.0f;
-    const bool isFrostedWinterTwig = (isBotanicalCard && !isLivingGreenFoliage && !isAutumnWarmFoliage);
+    const bool isFrostedWinterTwig = (isBotanicalCard && (isSnowFrostFoliage || wet.snow > 0.12f));
     const float skyVis = isActorFeat ? lerp(0.28f, 1.0f, rawSkyVis)
                        : (isActorCloth ? lerp(0.26f, 1.0f, rawSkyVis)
                        : (isWoodBark ? lerp(0.44f, 1.0f, rawSkyVis)
@@ -1891,6 +1948,19 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             }
         }
     }
+    if (!match) {
+        const float fLuma = 0.04f + 0.96f * pow(saturate(1.0f - dot(s.n, s.v)), 5.0f) * (1.0f - s.alpha * 0.75f);
+        const float3 bldGi = sampleBldE8RadianceFurnaceSafe(p, s.n, albedo, fLuma);
+        const float3 bldSpecCone = sampleBldSpecGiConeQ16(p, reflect(-s.v, s.n), s.alpha, fLuma);
+        const float3 subCaus = (isExterior && engineWorld.z > 0.5f && engineWorld.x > -13000.0f)
+            ? rawEvalSubmergedBedCaustics24(p + camPosW.xyz, engineWorld.x, sunDir.xyz, sunColour.rgb, physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w, z)
+            : 0.0f.xxx;
+        bounce += sanitizeLit3(bldGi) * (isExterior ? 0.15f : 0.23f) * lerp(0.55f, 1.0f, nearGroundAo) + sanitizeLit3(bldSpecCone + subCaus * albedo);
+    }
+    if (flags.w == 37u) { return float4(renderBldE8RadianceHeatmap37(p, s.n, z), game.a); }
+    if (flags.w == 38u) { return float4(renderBldE8ClipmapCascades38(p, s.n, z), game.a); }
+    if (flags.w == 39u) { return float4(renderBldSerCoopVecGi39(p, s.n, s.v, s.alpha, z), game.a); }
+    if (flags.w == 40u) { return float4(renderBldClusterMs69View40(p, s.n, s.v, z), game.a); }
     // Unified sky-coupled hemisphere ambient (!match exteriors): locks world shadow & sky ambient directly
     // to our live skyPalette() zenith/horizon colors so terrain, roofs, and shadows always match the sky dome.
     if (!match && isExterior) {
@@ -1931,8 +2001,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float outCool = saturate(clouds.x * 0.6f + weather.w * 0.5f);
         const float3 todIntTint = lerp(float3(0.76f, 0.86f, 1.14f),
                                        lerp(float3(1.04f, 1.05f, 1.08f), float3(1.18f, 0.92f, 0.72f), goldInt), dayInt);
-        const float todIntGain = lerp(0.78f, 1.08f, dayInt) * (skin ? 0.76f : 1.0f);
-        amb *= lerp(todIntTint, float3(0.88f, 0.95f, 1.06f), outCool * 0.35f) * todIntGain;
+        const float todIntGain = skin ? lerp(0.94f, 1.06f, dayInt) : lerp(0.82f, 1.08f, dayInt);
+        const float3 effIntTint = lerp(1.0f.xxx, lerp(todIntTint, float3(0.94f, 0.97f, 1.02f), outCool * 0.25f), skin ? 0.14f : 1.0f);
+        amb *= effIntTint * todIntGain;
         // Wave 70: Physical multi-bounce room-ambient floor in lit interiors (applied AFTER todIntGain)
         // so shadowed tavern alcoves preserve readable wood/stone detail instead of crushing to #000000.
         amb = max(amb, float3(0.042f, 0.036f, 0.030f) * lerp(0.72f, 1.0f, combinedOcc));
@@ -2191,12 +2262,14 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             }
         }
         const float3 F0mat_unused_marker = F0mat;
-        if (rt && (flags.x & FLAG_REFLECT) != 0u && lobe && !isBotanicalCard) {
+        if (rt && (flags.x & FLAG_REFLECT) != 0u && lobe && !isBotanicalCard && !isEye) {
             const int2 baseRefl = clamp(int2(px + rings * 40.0f), int2(0, 0), int2(dims.xy) - 1);
             float4 rfSum = 0.0f.xxxx;
             float rfW = 0.0f;
             [unroll] for (int ry = -1; ry <= 1; ry++) {
                 [unroll] for (int rx = -1; rx <= 1; rx++) {
+                    if (envRough > 0.30f && (rx != 0 || ry != 0)) { continue; }
+                    if (rx != 0 && ry != 0) { continue; }
                     const int3 rp = int3(clamp(baseRefl + int2(rx, ry), int2(0, 0), int2(dims.xy) - 1), 0);
                     const float rdDepth = Depth.Load(rp);
                     if (abs(viewZOf(rdDepth) - z) < max(z * 0.03f, 2.5f)) {
@@ -2376,7 +2449,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float sd2 = max(snh * snh * (sa2 - 1.0f) + 1.0f, 1.0e-4f);
             const float sD = (sa1 / (PI * sd1 * sd1)) * 0.30f + (sa2 / (PI * sd2 * sd2)) * 0.70f;
             const float sF = min(skinW79.fresnelSpec, 0.026f + 0.974f * pow(1.0f - saturate(dot(s.v, shv)), 5.0f));
-            lit += min(skKeyCol * (sD * sF * saturate(nlRaw) * 0.14f), 0.24f.xxx);
+            if (!isExterior) { lit += min(skKeyCol * (sD * sF * smoothstep(-0.10f, 0.30f, nlRaw) * 0.14f), 0.24f.xxx); }
             const float fuzzRim = pow(1.0f - nvSkin, 4.0f) * saturate(nlRaw * 0.5f + 0.5f) * 0.032f;
             lit += skinW79.albedoEff * float3(1.04f, 0.92f, 0.86f) * (min(skKeyCol, 0.90f.xxx) * fuzzRim);
         } else if (base == 11u) {
@@ -2425,9 +2498,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float nh2 = saturate(dot(s.n, rawSafeHalfVec(s.v, keyDir2, s.n)));
             const float glint1 = pow(nh1, 180.0f) * 1.35f + pow(nh1, 32.0f) * 0.18f;
             const float glint2 = pow(nh2, 120.0f) * 0.42f;
-            const float3 eyeEnv = evalDynamicEnvCube(reflect(-s.v, s.n), 0.04f);
-            const float eyeFr = 0.04f + 0.96f * pow(1.0f - nvEye, 5.0f);
-            lit += eyeEnv * eyeFr * 1.25f + eyeKeyCol * (glint1 + glint2);
+            lit += eyeKeyCol * (glint1 * 0.52f + glint2 * 0.38f);
         } else if ((base == 5u || isGreenPineCard) && isExterior) {
             // Engine-Level 3D Botanical Canopy Volume Transport (Wave 64: unified for base==5u AND base==1u pine saplings!):
             // Combines DXR/cloud-gated backlit chlorophyll subsurface scattering, balanced crown shadow fill,
@@ -2470,7 +2541,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float canopyOcc = saturate(skyVis * 0.62f + sunShadow * 0.24f + crownUp * 0.22f);
             const float3 canopyFloorCol = isLivingGreenFoliage ? float3(0.42f, 0.54f, 0.38f)
                                         : (isAutumnWarmFoliage ? float3(0.86f, 0.68f, 0.40f)
-                                                               : float3(0.86f, 0.88f, 0.92f));
+                                        : (isFrostedWinterTwig ? float3(0.86f, 0.88f, 0.92f)
+                                                               : float3(0.68f, 0.62f, 0.54f)));
             lit *= lerp(canopyFloorCol * max(folW78.canopyFloorScale, 0.92f), 1.0f.xxx, canopyOcc) * folW78.coverageScale;
             // Preserve rich emerald needle saturation under bright midday sunlight (strictly living green foliage only!):
             if (wet.snow < 0.15f && isLivingGreenFoliage) {
@@ -2495,7 +2567,13 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             && (isWoodBark || (albedo.r > albedo.b * 1.03f && albedo.r >= albedo.g * 0.94f && albedo.r > 0.015f)
                 || (abs(s.n.z) < 0.72f && albedo.b > albedo.r * 1.06f && albedo.g > albedo.r * 1.01f)));
         const float coolTintSuppress = max(skin ? 0.92f : 0.0f, isTimberBounceW92 ? 0.92f : 0.0f);
-        const float3 skyBounceTint = isExterior ? lerp(1.0f.xxx, float3(0.86f, 0.94f, 1.12f), skyVisShaped * (1.0f - coolTintSuppress) * 0.45f) : 1.0f.xxx;
+        const float3 skyBounceTint = isExterior ? lerp(1.0f.xxx, float3(0.95f, 0.98f, 1.03f), skyVisShaped * (1.0f - coolTintSuppress) * 0.22f) : 1.0f.xxx;
+        // Clamp unnatural cobalt-blue cavity cast on non-ice shadowed stone, soil, and dry flora:
+        const bool neutralizeShadowBlueCast = (isExterior && iceMask < 0.05f && wet.snow < 0.12f && !skin && sunShadow < 0.25f);
+        if (neutralizeShadowBlueCast && lit.b > max(lit.r, lit.g) * 1.14f) {
+            const float neutralCap = max(lit.r, lit.g) * 1.06f + 0.004f;
+            lit.b = lerp(lit.b, neutralCap, 0.78f);
+        }
         lit += amb * skyBounceTint * (fGraze * skyBounceScale * horizBounceOcc * (0.25f + 0.75f * skyVisShaped) * combinedOcc * (1.0f - iceMask * 0.55f)) + decalEmit;
         // Wave 74: Radiatively consistent overcast diffuse sky-bounce preservation on vertical exterior tree bark
         // (volumetric cloud shadows attenuate direct sun, NOT indirect sky hemisphere fill on shaded pine trunks!).
@@ -2555,6 +2633,18 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // Clean Physical HDR Shoulder in native DX12 mode (!match): preserves full 1:1 linear HDR punch up to 1.20
     // then rolls off smoothly up to ~2.75 so ice caves, snowbanks & bright surfaces stay strictly below BloomPass (2.25),
     // while true HDR flames/sun/emissives stay crisp through BloomPass and Tonemap.hlsl (AgX / ACES 2.0)!
+    if (!match && z < 1350.0f) {
+        float3 nWorldUplift = s.n;
+        const float3 litBaseClean = sanitizeLit3(lit);
+        const float3 litUp = rawApplyUniversalWorldHoldDungeonUplift(
+            litBaseClean, albedo, s.n, p + camPosW.xyz, z,
+            isExterior ? sunDir.xyz : normalize(float3(0.25f, 0.22f, 0.92f)),
+            isExterior ? sunColour.rgb : max(amb * 1.4f, 0.08f.xxx),
+            s.v, weather.w, base, !isExterior,
+            (skin || isHair || isEye || isActorFeat || isActorCloth || isBotanicalCard),
+            nWorldUplift);
+        lit = lerp(litUp, litBaseClean, smoothstep(950.0f, 1350.0f, z));
+    }
     lit = sanitizeLit3(lit);
     const float litPeak = max(lit.r, max(lit.g, lit.b));
     const float kneeStart = (!isExterior && iceMask > 0.10f) ? 0.72f : 1.20f;
@@ -2575,7 +2665,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const bool isWarmEmissive = (game.r > game.b * 0.95f) || (game.g > game.b * 1.15f);
     const float emissiveW = (!match && !skin && base != 5u && isWarmEmissive && zPix < 5500.0f && gSat > 0.32f && gLuma > rLuma * 1.85f && gLuma > 0.22f)
                           ? saturate((gLuma - rLuma * 1.85f) * 2.5f) * saturate((5500.0f - zPix) / 1500.0f) : 0.0f;
-    const float3 finalLit = lerp(finalLitRaw, max(finalLitRaw, game.rgb * 0.92f), emissiveW);
+    float3 finalLit = lerp(finalLitRaw, max(finalLitRaw, game.rgb * 0.92f), emissiveW);
     // Wave 64 Custom Pipeline Debug Views (flags.w = 34, 35, 36):
     // 34: Flora, Bark, Pine & Foliage Lighting Audit (green=base 5 foliage, lime=base 1 pine sapling, amber=bark trunk,
     //     bright RED alarm=crushed-black bark luma<0.015, bright MAGENTA alarm=bleached-chalk non-snow foliage!)
@@ -2664,5 +2754,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         return q.x < 0.5f ? float4(saturate(RtRefl.Load(ip).rgb), game.a)
                           : float4(saturate(sampleLiveEnvCube(reflect(-s.v, s.n), 0.12f)), game.a);
     }
+    finalLit = rawCompositeWeaponTrailAndElementalArcs(finalLit, float2(px) + 0.5f, z);
+    finalLit = rawCompositeParrySparksAndRiposte(finalLit, float2(px) + 0.5f, z);
+    finalLit = rawCompositeLockOnReticleAndPoiseHud(finalLit, float2(px) + 0.5f);
     return float4(sanitizeLit3(finalLit), isfinite(game.a) ? saturate(game.a) : 1.0f);
 }

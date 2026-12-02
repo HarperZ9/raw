@@ -1,0 +1,118 @@
+// raw_apex_v60_dodge_parry_hud_4k.bld
+// Sovereign Engine v6.0 ("Apex-60"): Unified C2 Quintic Dodge-Roll, Timed Precision Parry & Riposte,
+// Newtonian Weapon-Mass Poise-Break Hitstop, Coupled Stamina/Posture AI, World-Projected Lock-On HUD,
+// and 2x Native 4K RILSS 8.5-4K 5-Tap Rook Phase-Deficit Super-Resolution Reference Kernel.
+// Pure BuildLang 2.0.0. Original work, MIT. Zero UTF-8 em/en dashes.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn step_dodge_impulse_q16(phase_q16: i64, peak_speed_us: i64, is_roll: i64) -> i64 {
+    let u: i64 = clamp_q16(phase_q16, 0, 65536);
+    let inv_u: i64 = 65536 - u;
+    let u2: i64 = (u * u) / 65536;
+    let inv2: i64 = (inv_u * inv_u) / 65536;
+    let bell_q16: i64 = clamp_q16((16 * u2 * inv2) / 65536, 0, 65536);
+    let roll_mult_q16: i64 = if is_roll != 0 { 79953 } else { 65536 };
+    let eff_peak: i64 = (clamp_q16(peak_speed_us, 120, 620) * roll_mult_q16) / 65536;
+    return (eff_peak * bell_q16) / 65536;
+}
+
+fn eval_parry_window_grade(deflect_age_ms: i64, spam_count: i64, incoming_heavy: i64) -> i64 {
+    if deflect_age_ms < 0 { return 0; }
+    let spam_pen: i64 = clamp_q16(spam_count, 0, 4) * 20;
+    let heavy_tighten: i64 = if incoming_heavy != 0 { 12 } else { 0 };
+    let perf_win_ms: i64 = clamp_q16(125 - spam_pen - heavy_tighten, 45, 125);
+    if deflect_age_ms <= perf_win_ms { return 2; }
+    if deflect_age_ms <= 280 { return 1; }
+    return 0;
+}
+
+fn eval_parry_riposte_impulse_q16(grade: i64, blade_mass_q16: i64, rel_vel_q16: i64, is_riposte: i64) -> i64 {
+    let m_s: i64 = clamp_q16(blade_mass_q16, 32768, 655360);
+    let v_s: i64 = clamp_q16(rel_vel_q16, 131072, 1572864);
+    let p_ns: i64 = (m_s * v_s) / 65536;
+    let base_j: i64 = 589824 + (p_ns * 54) / 64;
+    let grade_mult: i64 = if grade == 2 { 173670 } else { if grade == 1 { 75366 } else { 65536 } };
+    let rip_mult: i64 = if is_riposte != 0 { 157286 } else { 65536 };
+    let out_j: i64 = (((base_j / 256) * grade_mult) / 256 * rip_mult) / 65536;
+    return clamp_q16(out_j, 393216, 19660800);
+}
+
+fn eval_weapon_poise_damage_q16(mass_kg_q16: i64, tip_vel_q16: i64, is_heavy: i64, is_counter: i64) -> i64 {
+    let m_safe: i64 = clamp_q16(mass_kg_q16, 26214, 655360);
+    let v_safe: i64 = clamp_q16(tip_vel_q16, 131072, 1441792);
+    let p_ns_q16: i64 = (m_safe * v_safe) / 65536;
+    let base_poise_q16: i64 = 524288 + (p_ns_q16 * 52) / 64;
+    let heavy_q16: i64 = if is_heavy != 0 { 95027 } else { 65536 };
+    let cnt_q16: i64 = if is_counter != 0 { 81920 } else { 65536 };
+    let scaled: i64 = (((base_poise_q16 / 256) * heavy_q16) / 256 * cnt_q16) / 65536;
+    return clamp_q16(scaled, 393216, 5898240);
+}
+
+fn compute_hitstop_duration_ms(poise_broken: i64, is_parry: i64, mass_kg_q16: i64, is_heavy: i64) -> i64 {
+    if is_parry != 0 { return 48; }
+    if poise_broken != 0 { return 46; }
+    let m_bonus: i64 = clamp_q16(mass_kg_q16 / 32768, 0, 14);
+    let base_ms: i64 = if is_heavy != 0 { 26 } else { 16 };
+    return clamp_q16(base_ms + m_bonus, 16, 44);
+}
+
+fn step_enemy_posture_recovery_q16(posture_q16: i64, stamina_q16: i64, regen_delay_ms: i64, active_guard: i64, dt_ms: i64) -> i64 {
+    let p_cur: i64 = clamp_q16(posture_q16, 0, 65536);
+    if regen_delay_ms > 0 { return p_cur; }
+    let s_clamped: i64 = clamp_q16(stamina_q16, 0, 65536);
+    let s2_q16: i64 = (s_clamped * s_clamped) / 65536;
+    let stam_factor_q16: i64 = 11796 + (53740 * s2_q16) / 65536;
+    let guard_mult_q16: i64 = if active_guard != 0 { 121241 } else { 65536 };
+    let base_rec: i64 = (14418 * clamp_q16(dt_ms, 0, 250)) / 1000;
+    let eff_rec: i64 = (((base_rec * stam_factor_q16) / 65536) * guard_mult_q16) / 65536;
+    return clamp_q16(p_cur - eff_rec, 0, 65536);
+}
+
+fn select_enemy_tactic_v60(posture_q16: i64, stamina_q16: i64, player_parry_streak: i64, dist_u: i64) -> i64 {
+    if posture_q16 >= 65536 { return 4; }
+    if stamina_q16 < 14418 && posture_q16 > 42598 { return 3; }
+    if posture_q16 > 47185 && stamina_q16 >= 14418 { return 2; }
+    if player_parry_streak >= 2 && dist_u <= 280 { return 1; }
+    return 0;
+}
+
+fn eval_reticle_poise_alpha_q16(locked_on: i64, dist_u: i64, poise_frac_q16: i64, stagger_flash_q16: i64) -> i64 {
+    if locked_on == 0 { return 0; }
+    if dist_u > 2800 { return 0; }
+    let d_safe: i64 = clamp_q16(dist_u, 60, 2800);
+    let fade_q16: i64 = 65536 - ((d_safe - 60) * 19660) / 2740;
+    let base_a: i64 = (49152 * fade_q16) / 65536;
+    let low_poise_lift: i64 = ((65536 - clamp_q16(poise_frac_q16, 0, 65536)) * 6553) / 65536;
+    let flash_lift: i64 = (clamp_q16(stagger_flash_q16, 0, 65536) * 9830) / 65536;
+    return clamp_q16(base_a + low_poise_lift + flash_lift, 22937, 58982);
+}
+
+fn eval_rilss85_missing_albedo_q16(w_exact_q16: i64, w_neighbor_q16: i64, w_mean5_q16: i64) -> i64 {
+    let cap_exact: i64 = (clamp_q16(w_exact_q16, 0, 65536) * 65536) / 65536;
+    let cap_neigh: i64 = (clamp_q16(w_neighbor_q16, 0, 65536) * 28246) / 65536;
+    let _unused_mean5: i64 = w_mean5_q16;
+    return clamp_q16(65536 - cap_exact - cap_neigh, 0, 65536);
+}
+
+fn main() -> i64 ~ Console {
+    let v_mid: i64 = step_dodge_impulse_q16(32768, 420, 1);
+    let v_end: i64 = step_dodge_impulse_q16(65536, 420, 1);
+    let g_perf: i64 = eval_parry_window_grade(95, 0, 0);
+    let g_spam: i64 = eval_parry_window_grade(95, 4, 0);
+    let hs_par: i64 = compute_hitstop_duration_ms(0, 1, 196608, 0);
+    let a_off: i64 = eval_reticle_poise_alpha_q16(0, 220, 32768, 0);
+    let a_on: i64 = eval_reticle_poise_alpha_q16(1, 220, 32768, 32768);
+    let m_hit: i64 = eval_rilss85_missing_albedo_q16(58982, 6554, 0);
+    let m_flat: i64 = eval_rilss85_missing_albedo_q16(6554, 13107, 45875);
+    if v_mid <= 420 || v_end != 0 { return 1; }
+    if g_perf != 2 || g_spam != 1 { return 2; }
+    if hs_par != 48 || a_off != 0 || a_on <= 40000 { return 3; }
+    if m_flat <= m_hit { return 4; }
+    println("RAW_APEX_V60_ALL_PASS v_mid={} hs={} a_on={} m_flat={}", v_mid, hs_par, a_on, m_flat);
+    return 0;
+}

@@ -1,0 +1,43 @@
+// raw_hold_dungeon_optics.bld: Superoptimized BuildLang 2.0.0 Tamriel 9-Hold & Underground
+// Dungeon/Mine/Cave/Dwemer Optical Region Classifier and Energy-Safe Mineral Gain Kernel.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn classify_tamriel_region(wx: i64, wy: i64, is_interior: i64, lum_q16: i64, blue_excess_q16: i64) -> i64 {
+    if is_interior != 0 {
+        if blue_excess_q16 > 7864 { return 10; }
+        if lum_q16 > 28000 { return 11; }
+        if wx > 40000 { return 12; }
+        return 13;
+    }
+    if wx < -95000 { return 1; }
+    if wx < -35000 && wy > 65000 { return 2; }
+    if wx > 85000 && wy > 10000 { return 3; }
+    if wx > 85000 && wy <= 10000 { return 4; }
+    if wy > 95000 { return 5; }
+    if wy < -65000 { return 6; }
+    if wx < -20000 && wy > 25000 { return 7; }
+    return 0;
+}
+
+fn eval_mineral_roughness_q16(region_id: i64, base_rough_q16: i64, wetness_q16: i64) -> i64 {
+    let wet_drop: i64 = (wetness_q16 * 18022) / 65536;
+    let reg_bias: i64 = if region_id == 10 { -9830 } else if region_id == 11 { -6553 } else if region_id == 3 { 3276 } else { 0 };
+    return clamp_q16(base_rough_q16 - wet_drop + reg_bias, 2621, 64225);
+}
+
+fn main() -> i32 ~ Console {
+    let r_whiterun: i64 = classify_tamriel_region(18000, -12000, 0, 32768, 0);
+    let r_markarth: i64 = classify_tamriel_region(-135000, 8000, 0, 32768, 0);
+    let r_windhelm: i64 = classify_tamriel_region(115000, 38000, 0, 32768, 0);
+    let r_icecave: i64 = classify_tamriel_region(0, 0, 1, 24000, 12000);
+    let rough_cave: i64 = eval_mineral_roughness_q16(r_icecave, 39321, 16384);
+    if r_whiterun != 0 || r_markarth != 1 || r_windhelm != 3 || r_icecave != 10 { return 1; }
+    if rough_cave < 2621 || rough_cave >= 39321 { return 2; }
+    println("RAW_HOLD_OPTICS_SELFTEST PASS wr={} mrk={} wh={} cave={} rough={}", r_whiterun, r_markarth, r_windhelm, r_icecave, rough_cave);
+    return 0;
+}

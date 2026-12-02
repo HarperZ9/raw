@@ -1,3 +1,8 @@
+#include "RawApexV60CombatAndHudDirector.h"
+#include "RawApexV49CameraAndLss7.h"
+#include "RawApexV50LockOnLocoAndRilss8.h"
+#include "RawApexV48GameplayDirector.h"
+#include "RawApexV47LiveBridge.h"
 // Native 240 Hz Sub-Stepped XPBD + Anisotropic Viscoelastic Soft-Body & Live Skeleton Physics Engine.
 // Post-Havok / Pre-Skinning Main::Draw (0x6565B0) hook with exact SkyrimSE.exe 1.7.104.0 ABI offsets
 // and immediate NiNode::UpdateDownwardPass (0xEE24D0) world-transform propagation into NiSkinInstance.
@@ -5,6 +10,10 @@
 #include "rt_softbody.h"
 #include "rt_live_config.h"
 #include "rt_skeleton_ik.h"
+#include "rt_flattened_tree.h"
+#include "rt_flattened_tree_helpers.h"
+#include "rt_euphoria_swarm.h"
+#include "rt_combat_ai.h"
 
 #include <Zydis/Zydis.h>
 
@@ -13,6 +22,7 @@
 #include "rt_image.h"
 #include "rt_version.h"
 #include "rt_weather.h"
+#include "RawAnimGraph.h"
 #endif
 
 #include <windows.h>
@@ -60,6 +70,8 @@ uint32_t g_lastIkBones = 0;
 uint32_t g_lastXpbdBones = 0;
 uint32_t g_lastUpdatedNodes = 0;
 uint32_t g_frameCounter = 0;
+double g_emaFrameSec = 1.0 / 60.0;
+uint64_t g_qpcPrevDraw = 0;
 
 // Thread-safe external wind override (set via SkeletonPhysicsSetWind or WeatherGetWind).
 std::mutex g_windMtx;
@@ -184,7 +196,7 @@ bool SehCallUpdateDownwardPass(NiNodeUpdateDownwardPassFn fn, void* node, NiUpda
 //   world.translate = parent.world.translate + (parent.world.rotate * local.translate) * parent.world.scale
 //   world.scale     = parent.world.scale * local.scale
 void PropagateWorldTransformNode(uint8_t* node, int depth, uint32_t& updatedOut) noexcept {
-    if (!IsCanonicalPtr(node) || depth > 18 || updatedOut >= 512u) return;
+    if (!IsCanonicalPtr(node) || depth > 28 || updatedOut >= 1024u) return;
 
     uint8_t* parent = nullptr;
     float localR[9]{}, localT[3]{}, localS = 1.0f;
@@ -240,7 +252,8 @@ void PropagateWorldTransformNode(uint8_t* node, int depth, uint32_t& updatedOut)
         !SehReadBytes(node + ce17104::kOffNiNodeChildrenFreeSize, &freeSize, 2)) {
         return;
     }
-    if (!IsCanonicalPtr(children) || freeSize == 0 || freeSize > cap || freeSize > 128u) return;
+    const uint16_t capClean = static_cast<uint16_t>(cap & 0x7FFFu);
+    if (!IsCanonicalPtr(children) || freeSize == 0 || freeSize > capClean || freeSize > 1024u) return;
 
     for (uint16_t i = 0; i < freeSize; ++i) {
         uint8_t* child = nullptr;
@@ -265,7 +278,7 @@ void CollectSkeletonBones(uint8_t* node,
                           CollectedBone* outBones,
                           uint32_t& count,
                           uint32_t maxBones) noexcept {
-    if (!IsCanonicalPtr(node) || depth > 16 || count >= maxBones) return;
+    if (!IsCanonicalPtr(node) || depth > 28 || count >= maxBones) return;
 
     const char* namePtr = nullptr;
     char nameBuf[96]{};
@@ -296,7 +309,8 @@ void CollectSkeletonBones(uint8_t* node,
         !SehReadBytes(node + ce17104::kOffNiNodeChildrenFreeSize, &freeSize, 2)) {
         return;
     }
-    if (!IsCanonicalPtr(children) || freeSize == 0 || freeSize > cap || freeSize > 128u) return;
+    const uint16_t capClean = static_cast<uint16_t>(cap & 0x7FFFu);
+    if (!IsCanonicalPtr(children) || freeSize == 0 || freeSize > capClean || freeSize > 1024u) return;
 
     for (uint16_t i = 0; i < freeSize && count < maxBones; ++i) {
         uint8_t* child = nullptr;
@@ -380,6 +394,31 @@ void StepAllLiveActorsPreDraw() {
     const float timeSec = static_cast<float>(g_accumTimeSec);
     ++g_frameCounter;
     ++g_totalHooksRun;
+    {
+        LARGE_INTEGER fq{}, nw{}; QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&nw);
+        if (fq.QuadPart > 0 && g_qpcPrevDraw > 0 && nw.QuadPart > int64_t(g_qpcPrevDraw)) {
+            const double realDt = double(nw.QuadPart - int64_t(g_qpcPrevDraw)) / double(fq.QuadPart);
+            if (realDt > 0.001 && realDt < 0.25) g_emaFrameSec = g_emaFrameSec * 0.90 + realDt * 0.10;
+        }
+        g_qpcPrevDraw = uint64_t(nw.QuadPart);
+        auto& fd = FbtPhysicsDirector::Instance();
+        if (fd.demoLocoRemSec > 0.0f) fd.demoLocoRemSec = std::max(0.0f, fd.demoLocoRemSec - dtSec);
+    }
+#ifndef RAW_SIM_PURE_TEST
+    if (PollLiveCocFile(g_base, g_frameCounter)) return;
+#endif
+    FbtHitImpulseHub::Instance().BeginFrame();
+#ifndef RAW_SIM_PURE_TEST
+    {
+        static uint32_t s_prevHits = 0u;
+        GameplayHookTelemetry gh{};
+        if (GameplayHooksGetStats(&gh) && gh.hitsProcessed > s_prevHits) {
+            s_prevHits = gh.hitsProcessed;
+            const float ang = float(gh.hitsProcessed) * 1.15f;
+            FbtHitImpulseHub::Instance().BroadcastImpulse(std::cos(ang), std::sin(ang), gh.guardBreaks > 0u ? 1.45f : 1.05f);
+        }
+    }
+#endif
 
     uint32_t actors = 0;
     uint32_t npcs = 0;
@@ -413,7 +452,7 @@ void StepAllLiveActorsPreDraw() {
                 IsCanonicalPtr(handles) && hiCount <= 512u) {
                 g_lastHighActors = hiCount;
                 const uint8_t* entriesBase = g_base + g_kHandleEntries;
-                const uint32_t cap = std::min<uint32_t>(hiCount, 48u);
+                const uint32_t cap = std::min<uint32_t>(hiCount, 10u);
                 float localPos[kMaxExportActors][4] = {};
                 uint32_t localCount = 0;
 
@@ -441,9 +480,16 @@ void StepAllLiveActorsPreDraw() {
                     if (!IsCanonicalPtr(root3d)) continue;
                     ++actors;
                     ++npcs;
-                    if (actors <= 24u) {
+                    if (actors <= 6u) {
+                        float pcPos[3]{}, npcPos[3]{};
+                        if (IsCanonicalPtr(pc)) SehReadBytes(pc + ce17104::kOffRefrLocation, pcPos, 12);
+                        SehReadBytes(refr + ce17104::kOffRefrLocation, npcPos, 12);
+                        const SwarmRigTier rigTier = SelectSwarmRigTier(pcPos, npcPos, actors);
                         uint32_t ik = 0, xp = 0, upd = 0;
-                        StepSkeletonSubtree(root3d, reinterpret_cast<uintptr_t>(refr), dtSec, timeSec, &ik, &xp, &upd, true);
+                        if (rigTier != SwarmRigTier::FarCrowdDecoupled) {
+                            const float effDt = (rigTier == SwarmRigTier::MidCoreRig120Hz) ? (dtSec * 0.5f) : dtSec;
+                            StepSkeletonSubtree(root3d, reinterpret_cast<uintptr_t>(refr), effDt, timeSec, &ik, &xp, &upd, true);
+                        }
                         totalIk += ik;
                         totalXpbd += xp;
                         totalUpdated += upd;
@@ -459,6 +505,7 @@ void StepAllLiveActorsPreDraw() {
     g_lastIkBones       = totalIk;
     g_lastXpbdBones     = totalXpbd;
     g_lastUpdatedNodes  = totalUpdated;
+    FbtHitImpulseHub::Instance().CommitFrame(g_frameCounter, totalIk, totalXpbd, totalUpdated);
 
     // Periodic pruning of despawned actors/bones (every 256 frames)
     if ((g_frameCounter & 255u) == 0u) {
@@ -548,7 +595,7 @@ bool ClassifySoftBone(const char* boneName, TissueKind* outKind) {
         ContainsCI(boneName, "weaponsword") || ContainsCI(boneName, "weaponaxe") ||
         ContainsCI(boneName, "weaponmace") || ContainsCI(boneName, "weapondagger") ||
         ContainsCI(boneName, "weaponback") || ContainsCI(boneName, "weaponbow") ||
-        ContainsCI(boneName, "shieldback")) {
+        ContainsCI(boneName, "shieldback") || ContainsCI(boneName, "skirtf") || ContainsCI(boneName, "skirtb")) {
         *outKind = TissueKind::WeaponGear; return true;
     }
     return false;
@@ -804,9 +851,26 @@ uint32_t StepSkeletonSubtree(void* rootNode,
     if (!IsCanonicalPtr(rootNode)) return 0;
 
     auto* root = static_cast<uint8_t*>(rootNode);
-    CollectedBone bones[128]{};
+    if (g_base && callEngineDownwardPass) {
+        if (uint8_t* fbt = FindActorFlattenedBoneTree(g_base, root, SehReadBytes)) {
+            uint32_t fIk = 0, fXp = 0, fUpd = 0;
+            {
+                std::lock_guard<std::mutex> lk(g_stateMtx);
+                StepFlattenedBoneTree(g_base, fbt, actorKey, dtSec, timeSec, g_frameCounter,
+                                      SehReadBytes, SehWriteBytes, SehReadCString,
+                                      g_liveActorIk, g_liveIkBoneBases, g_liveBones, fIk, fXp, fUpd);
+            }
+            if (fIk > 0 || fXp > 0) {
+                if (outIkBones) *outIkBones = fIk;
+                if (outXpbdBones) *outXpbdBones = fXp;
+                if (outUpdatedNodes) *outUpdatedNodes = fUpd;
+                return fIk + fXp;
+            }
+        }
+    }
+    CollectedBone bones[256];
     uint32_t boneCount = 0;
-    CollectSkeletonBones(root, 0, bones, boneCount, 128u);
+    CollectSkeletonBones(root, 0, bones, boneCount, 256u);
     if (boneCount == 0) return 0;
 
     // Extract root world position & forward direction + foot/pelvis Z for live humanoid IK
@@ -852,6 +916,11 @@ uint32_t StepSkeletonSubtree(void* rootNode,
             ikEnt.lastFrame = g_frameCounter;
         }
         if (ikDelta.valid) {
+#ifndef RAW_SIM_PURE_TEST
+            const RawAnimSample cPose = RawAnimGraph::Instance().CurrentSample();
+#else
+            struct { float pelvisDz=0, spinePitchRad=0, spineYawRad=0, spineRollRad=0, rightArmPitchRad=0, leftArmPitchRad=0, stanceKneeRad=0; } cPose{};
+#endif
             for (uint32_t i = 0; i < boneCount; ++i) {
                 if (!bones[i].isIk) continue;
                 uint8_t* bn = bones[i].node;
@@ -877,17 +946,17 @@ uint32_t StepSkeletonSubtree(void* rootNode,
                 bool touched = false;
                 switch (bones[i].ikRole) {
                 case HumanoidBoneRole::Pelvis:
-                    if (std::fabs(ikDelta.pelvisDeltaZ) > 1.0e-4f) {
-                        locT[2] += ikDelta.pelvisDeltaZ;
+                    if (std::fabs(ikDelta.pelvisDeltaZ + cPose.pelvisDz * 0.45f) > 1.0e-4f) {
+                        locT[2] += ikDelta.pelvisDeltaZ + cPose.pelvisDz * 0.45f;
                         touched = true;
                     }
                     break;
                 case HumanoidBoneRole::Spine0:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[0], ikDelta.spineBankRollRad * 0.40f, ikDelta.spineYawRad[0]);
+                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[0] + cPose.spinePitchRad * 0.35f, ikDelta.spineBankRollRad * 0.40f + cPose.spineRollRad * 0.35f, ikDelta.spineYawRad[0] + cPose.spineYawRad * 0.35f);
                     touched = true;
                     break;
                 case HumanoidBoneRole::Spine1:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[1], ikDelta.spineBankRollRad * 0.35f, ikDelta.spineYawRad[1]);
+                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[1] + cPose.spinePitchRad * 0.45f, ikDelta.spineBankRollRad * 0.35f + cPose.spineRollRad * 0.40f, ikDelta.spineYawRad[1] + cPose.spineYawRad * 0.45f);
                     touched = true;
                     break;
                 case HumanoidBoneRole::Spine2:
@@ -926,6 +995,22 @@ uint32_t StepSkeletonSubtree(void* rootNode,
                     break;
                 case HumanoidBoneRole::RightFoot:
                     ComposeAdditiveLocalRotation(locR, ikDelta.rightAnklePitchRad, ikDelta.rightAnkleRollRad, 0.0f);
+                    touched = true;
+                    break;
+                case HumanoidBoneRole::LeftUpperArm:
+                    ComposeAdditiveLocalRotation(locR, cPose.leftArmPitchRad * 0.55f, 0.0f, 0.0f);
+                    touched = true;
+                    break;
+                case HumanoidBoneRole::LeftForearm:
+                    ComposeAdditiveLocalRotation(locR, cPose.leftArmPitchRad * 0.75f, 0.0f, 0.0f);
+                    touched = true;
+                    break;
+                case HumanoidBoneRole::RightUpperArm:
+                    ComposeAdditiveLocalRotation(locR, cPose.rightArmPitchRad * 0.60f, 0.0f, 0.0f);
+                    touched = true;
+                    break;
+                case HumanoidBoneRole::RightForearm:
+                    ComposeAdditiveLocalRotation(locR, cPose.rightArmPitchRad * 0.80f, 0.0f, 0.0f);
                     touched = true;
                     break;
                 default:
@@ -1194,20 +1279,47 @@ std::string SoftBodyStatsJson() {
         std::lock_guard<std::mutex> lk(g_stateMtx);
         trackedBones = g_liveBones.size();
     }
-    char b[384];
+    RawFbtBridgeSnapshot snap{};
+    FbtHitImpulseHub::Instance().CopySnapshot(&snap);
+    const auto& fd = FbtPhysicsDirector::Instance();
+    const double emaMs = g_emaFrameSec * 1000.0;
+    const double emaFps = (emaMs > 0.1) ? (1000.0 / emaMs) : 0.0;
+    char b[896];
     std::snprintf(b, sizeof b,
-                  "{\"cmd\":\"softbody\",\"wired\":%s,\"main_draw_hook\":%s,"
+                  "{\"cmd\":\"softbody\",\"wired\":%s,\"main_draw_hook\":%s,\"non_destructive_fk\":true,"
+                  "\"ema_fps\":%.2f,\"ema_frame_ms\":%.2f,"
                   "\"active_actors\":%u,\"npc_actors\":%u,\"high_actors\":%u,"
                   "\"tracked_bones\":%zu,\"last_ik_bones\":%u,\"last_xpbd_bones\":%u,\"last_updated_nodes\":%u,"
+                  "\"active_hit_impulses\":%u,\"total_hit_impulses\":%llu,\"peak_hit_rad\":%.4f,"
+                  "\"froude\":%.3f,\"breast_disp_u\":%.4f,\"cloak_aero_n\":%.3f,"
+                  "\"peak_lin_mom_ns\":%.2f,\"peak_ang_mom_nms\":%.2f,\"peak_energy_j\":%.2f,\"rescues\":%u,"
                   "\"hooks_run\":%llu,\"softbody_bones_stepped\":%llu,\"softbody_substeps_240hz\":%llu}",
                   (g_base && g_kPlayer && g_kProcessLists && g_kHandleEntries) ? "true" : "false",
                   g_hookActive.load(std::memory_order_acquire) ? "true" : "false",
+                  emaFps, emaMs,
                   g_lastActorsVisited, g_lastNpcActors, g_lastHighActors,
                   trackedBones, g_lastIkBones, g_lastXpbdBones, g_lastUpdatedNodes,
+                  snap.activeImpulses, static_cast<unsigned long long>(snap.totalImpulses), snap.peakTorsoRad,
+                  fd.lastFroude, fd.lastBreastDispU, fd.lastCloakForceN,
+                  fd.lastPeakLinMomNs, fd.lastPeakAngMomNms, fd.lastPeakEnergyJ, fd.lastRescueCount,
                   static_cast<unsigned long long>(g_totalHooksRun),
                   static_cast<unsigned long long>(g_totalBonesStepped),
                   static_cast<unsigned long long>(g_totalSubsteps));
     return b;
+}
+
+std::string TriggerSoftBodyHitImpulseCmd(const std::string& a, const std::string& b) {
+    float dx = a.empty() ? 0.0f : static_cast<float>(std::atof(a.c_str()));
+    float dy = -1.0f, str = 1.25f;
+    if (!b.empty()) {
+        std::sscanf(b.c_str(), "%f %f", &dy, &str);
+    }
+    const uint64_t tot = FbtHitImpulseHub::Instance().BroadcastImpulse(dx, dy, str);
+    char jb[224];
+    std::snprintf(jb, sizeof jb,
+                  "{\"cmd\":\"hit_impulse\",\"ok\":true,\"dir\":[%.3f,%.3f],\"strength\":%.3f,\"total_impulses\":%llu}",
+                  dx, dy, str, static_cast<unsigned long long>(tot));
+    return jb;
 }
 
 uint32_t CopyActiveActorPositions(float* outXyzw, uint32_t maxActors) {
@@ -1221,4 +1333,100 @@ uint32_t CopyActiveActorPositions(float* outXyzw, uint32_t maxActors) {
 
 extern "C" __declspec(dllexport) uint32_t RAW_EngineActors(float* outXyzw, uint32_t maxActors) {
     return raw::rt::CopyActiveActorPositions(outXyzw, maxActors);
+}
+
+
+namespace raw::rt {
+std::string TriggerWeightedAttackCmd(const std::string& a, const std::string& b) {
+    auto& fd = FbtPhysicsDirector::Instance();
+    WeaponMaterialKind mat = WeaponMaterialKind::Daedric;
+    WeaponClassKind cls = WeaponClassKind::Warhammer2H;
+    const std::string specStr = a + " " + b;
+    ParseWeaponNameForPhysics(specStr.c_str(), mat, cls);
+    float omega = 11.0f, dur = 0.85f;
+    if (!b.empty()) {
+        char clsTok[64]{};
+        if (std::sscanf(b.c_str(), "%63s %f %f", clsTok, &omega, &dur) < 2) {
+            omega = (cls == WeaponClassKind::Dagger) ? 16.5f : (cls >= WeaponClassKind::Greatsword2H ? 9.6f : 12.8f);
+        }
+    }
+    fd.attackMat = mat; fd.attackCls = cls;
+    fd.attackOmega = std::clamp(omega, 3.0f, 22.0f);
+    fd.attackDurSec = std::clamp(dur, 0.35f, 1.60f);
+    ++fd.attackWaveEpoch;
+    const auto ps = ComputeWeaponPhysicalSpec(mat, cls);
+    char jb[320];
+    std::snprintf(jb, sizeof jb,
+                  "{\"cmd\":\"weighted_attack\",\"ok\":true,\"mass_kg\":%.3f,\"inertia_kgm2\":%.4f,"
+                  "\"density_kgm3\":%.0f,\"omega_rads\":%.2f,\"epoch\":%u}",
+                  ps.massKg, ps.inertiaKgM2, ps.densityKgM3, fd.attackOmega, fd.attackWaveEpoch);
+    return jb;
+}
+
+std::string TriggerLocomotionDemoCmd(const std::string& a, const std::string& b) {
+    auto& fd = FbtPhysicsDirector::Instance();
+    fd.demoSpeedU = a.empty() ? 385.0f : std::clamp(static_cast<float>(std::atof(a.c_str())), 0.0f, 550.0f);
+    fd.demoLocoRemSec = b.empty() ? 3.0f : std::clamp(static_cast<float>(std::atof(b.c_str())), 0.0f, 12.0f);
+    char jb[192];
+    std::snprintf(jb, sizeof jb,
+                  "{\"cmd\":\"locomotion_demo\",\"ok\":true,\"speed_u\":%.1f,\"duration_s\":%.2f}",
+                  fd.demoSpeedU, fd.demoLocoRemSec);
+    return jb;
+}
+
+
+std::string TriggerSpellPhysicsCmd(const std::string& a, const std::string& b) {
+    const auto res = raw::v47::EvaluateDestructionSpell(a.c_str(), b.empty() ? 85.0f : static_cast<float>(std::atof(b.c_str())));
+    TriggerSoftBodyHitImpulseCmd(std::to_string(res.torsoPitchRad), "0.85");
+    return raw::v47::FormatSpellJson(res);
+}
+
+std::string TriggerApexSimCmd(const std::string& a, const std::string& b) {
+    const float w = a.empty() ? 14.0f : static_cast<float>(std::atof(a.c_str()));
+    const float r = b.empty() ? 0.72f : static_cast<float>(std::atof(b.c_str()));
+    return raw::v47::FormatApexSimJson(raw::v47::StepUnifiedApexTelemetry(w, r));
+}
+
+std::string TriggerPlayActionCmd(const std::string& a, const std::string& b) {
+    raw::v49::GlobalCombatOrbit().enabled.store(false, std::memory_order_relaxed);
+    auto& dir50 = raw::v50::GlobalLockOnDirector();
+    dir50.enabled.store(true, std::memory_order_relaxed);
+    dir50.lockOnActive.store(true, std::memory_order_relaxed);
+    dir50.combatStanceActive.store(true, std::memory_order_relaxed);
+    FbtPhysicsDirector::Instance().demoSpeedU = 0.0f;
+    FbtPhysicsDirector::Instance().demoLocoRemSec = 0.0f;
+    const std::string mode = a.empty() ? "sprint_combat" : a;
+    if (mode == "sprint_combat") {
+        TriggerWeightedAttackCmd("Steel", b.empty() ? "Steel Greatsword 10.2 0.92" : b);
+        SkeletonPhysicsSetWind(88.0f, 34.0f, 6.0f, 0.62f);
+    } else if (mode == "heavy_cleave") {
+        TriggerWeightedAttackCmd("Daedric", b.empty() ? "Warhammer 11.2 0.96" : b);
+        SkeletonPhysicsSetWind(105.0f, 40.0f, 10.0f, 0.72f);
+    } else if (mode == "spell_duel") {
+        TriggerSpellPhysicsCmd(b.empty() ? "Shock" : b, "118.0");
+        SkeletonPhysicsSetWind(120.0f, 48.0f, 14.0f, 0.80f);
+    }
+    raw::v50::LockOnStepReport rep{};
+#ifndef RAW_SIM_PURE_TEST
+    if (g_base) {
+        float distU = 0.0f, bear = 0.0f; uint32_t cnt = 0u;
+        const uint32_t h = raw::v50::SehAcquireLockOnTargetV50(g_base, false, &distU, &bear, &cnt);
+        dir50.lockedHandle.store(h, std::memory_order_relaxed);
+        rep = raw::v50::SehStepThirdPersonLockOnFramingV50(g_base, 1.0f / 60.0f, false);
+        rep.candidates = std::max(rep.candidates, cnt);
+    }
+#endif
+    char jb[512];
+    std::snprintf(jb, sizeof jb,
+                  "{\"cmd\":\"play_action\",\"ok\":true,\"mode\":\"%s\",\"locked\":%s,"
+                  "\"locked_handle\":\"0x%X\",\"candidates\":%u,\"target_dist_u\":%.2f,"
+                  "\"cam_before\":%u,\"cam_after\":%u,\"free_yaw\":%.4f,\"zoom\":%.4f}",
+                  mode.c_str(), rep.locked ? "true" : "false", rep.lockedHandle, rep.candidates, rep.targetDistU,
+                  rep.camStateBefore, rep.camStateAfter, rep.freeYawRad, rep.zoomOffset);
+    return jb;
+}
+} // namespace raw::rt
+
+extern "C" __declspec(dllexport) bool RAW_GetLiveFbtBridgeSnapshot(raw::rt::RawFbtBridgeSnapshot* outSnap) {
+    return raw::rt::FbtHitImpulseHub::Instance().CopySnapshot(outSnap);
 }

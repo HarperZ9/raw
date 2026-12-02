@@ -1,0 +1,46 @@
+// raw_rayquery_cull_lod.bld: Superoptimized BuildLang 2.0.0 Exterior Hold Hierarchical
+// Distance, Roughness, Shadow-Umbra & Sky-Tile Occlusion Culling Kernel.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn select_material_lod_tier(dist_u: i64, rough_q16: i64, is_exterior: i64) -> i64 {
+    if is_exterior != 0 {
+        if dist_u > 2240 { return 0; }
+        if dist_u > 840 || rough_q16 > 55705 { return 1; }
+        if dist_u > 525 { return 2; }
+        return 3;
+    }
+    if dist_u > 3800 { return 0; }
+    if dist_u > 1400 { return 1; }
+    return 3;
+}
+
+fn should_trace_glossy_refl(dist_u: i64, rough_q16: i64, is_metal_or_wet: i64, sun_vis_q16: i64) -> i64 {
+    if is_metal_or_wet != 0 && dist_u < 4200 { return 1; }
+    if rough_q16 > 28835 { return 0; }
+    if dist_u > 2400 && sun_vis_q16 < 3276 { return 0; }
+    return 1;
+}
+
+fn should_skip_cloud_raymarch(max_tile_depth_q16: i64, max_tile_view_z_u: i64) -> i64 {
+    if max_tile_depth_q16 < 65500 && max_tile_view_z_u < 15500 { return 1; }
+    return 0;
+}
+
+fn main() -> i32 ~ Console {
+    let tier_close: i64 = select_material_lod_tier(320, 32768, 1);
+    let tier_mid: i64 = select_material_lod_tier(1100, 49152, 1);
+    let tier_far: i64 = select_material_lod_tier(4500, 52428, 1);
+    let refl_matte: i64 = should_trace_glossy_refl(1800, 52428, 0, 0);
+    let refl_metal: i64 = should_trace_glossy_refl(900, 16384, 1, 65536);
+    let skip_cliff: i64 = should_skip_cloud_raymarch(61000, 3400);
+    let keep_sky: i64 = should_skip_cloud_raymarch(65536, 120000);
+    if tier_close != 3 || tier_mid != 1 || tier_far != 0 { return 1; }
+    if refl_matte != 0 || refl_metal != 1 || skip_cliff != 1 || keep_sky != 0 { return 2; }
+    println("RAW_RAYQUERY_CULL_PASS tClose={} tMid={} tFar={} skipCliff={} keepSky={}", tier_close, tier_mid, tier_far, skip_cliff, keep_sky);
+    return 0;
+}

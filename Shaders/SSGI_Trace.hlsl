@@ -43,8 +43,6 @@ RWTexture2D<float4> GIOutput   : register(u0);
 
 SamplerState LinearSampler : register(s0);
 
-static const float PI        = 3.14159265358979;
-static const float TWO_PI    = 6.28318530717959;
 static const uint  VOXEL_RES = 128;
 
 #include "SharedRAW.hlsli"

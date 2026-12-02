@@ -251,13 +251,21 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
 
         // Smooth 3D box-edge fade over outer 8% of volume so cube boundaries are 100% invisible.
         const float3 edgeD = min(uvw, 1.0f.xxx - uvw);
-        const float edgeFade = smoothstep(0.0f, 0.08f, min(edgeD.x, min(edgeD.y, edgeD.z)));
+        const float edgeFade = smoothstep(0.0f, 0.11f, min(edgeD.x, min(edgeD.y, edgeD.z))) * (isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f)));
         if (edgeFade <= 1.0e-4f) {
             continue;
         }
 
-        const float4 thermoRaw = FireThermo.SampleLevel(LinClamp, uvw, 0.0f);
-        const float4 radRaw    = FireRadiance.SampleLevel(LinClamp, uvw, 0.0f);
+        // Sub-voxel domain-warped curl jitter + smooth 48u scene-depth contact feather (eliminates 64^3 orange voxel cubes on boulders/walls!):
+        const float contactFade = isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f));
+        if (contactFade <= 0.005f) { break; }
+        const float3 curlJit = float3(
+            fireCompNoise3(pAbs * 0.09f + float3(0.0f, 0.0f, -camPosW.w * 2.4f)) - 0.5f,
+            fireCompNoise3(pAbs * 0.09f + float3(7.1f, 3.3f, -camPosW.w * 2.4f)) - 0.5f,
+            fireCompNoise3(pAbs * 0.09f + float3(2.9f, 9.7f, -camPosW.w * 2.4f)) - 0.5f) * (1.65f / 64.0f);
+        const float3 uvwSmooth = clamp(uvw + curlJit, 0.004f.xxx, 0.996f.xxx);
+        const float4 thermoRaw = FireThermo.SampleLevel(LinClamp, uvwSmooth, 0.0f);
+        const float4 radRaw    = FireRadiance.SampleLevel(LinClamp, uvwSmooth, 0.0f);
         const float4 thermo = (any(isnan(thermoRaw)) || any(isinf(thermoRaw))) ? float4(293.15f, 0.0f, 0.0f, 0.0f) : thermoRaw;
         const float4 rad    = (any(isnan(radRaw)) || any(isinf(radRaw))) ? float4(0.0f, 0.0f, 0.0f, 1.0f) : radRaw;
 

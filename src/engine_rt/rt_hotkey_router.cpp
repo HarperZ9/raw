@@ -1,3 +1,6 @@
+#include "RawApexV60CombatAndHudDirector.h"
+#include "RawApexV70WeaponTrailAndArcs.h"
+#include "RawApexV50LockOnLocoAndRilss8.h"
 // rt_hotkey_router.cpp: Wave 61 Foreground-Safe Debounced Live Hotkey Router (`raw::rt`).
 // Original work, MIT.
 
@@ -250,6 +253,32 @@ void HotkeyRouterOnPresent() {
     sample.timestampMs     = static_cast<double>(GetTickCount64());
     if (sample.foregroundOwned) {
         sample.ctrlDown = IsVkDown(VK_CONTROL);
+        static bool s_prevMButton = false, s_prevCtrlTab = false;
+        const bool nowMButton = IsVkDown(VK_MBUTTON);
+        const bool nowCtrlTab = sample.ctrlDown && IsVkDown(VK_TAB);
+        const uint8_t* modBase50 = reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr));
+        if (nowMButton && !s_prevMButton) (void)raw::v50::ExecuteLockOnCommand(modBase50, "toggle");
+        if (nowCtrlTab && !s_prevCtrlTab) (void)raw::v50::ExecuteLockOnCommand(modBase50, "next");
+        s_prevMButton = nowMButton; s_prevCtrlTab = nowCtrlTab;
+        static bool s_prevDodgeKey = false, s_prevParryKey = false, s_prevRipKey = false, s_prevElemKey = false, s_prevAtkKey = false;
+        const bool nowDodge = IsVkDown(VK_MENU) || IsVkDown('V');
+        if (nowDodge && !s_prevDodgeKey) {
+            const float sx = (IsVkDown('D') ? 1.0f : 0.0f) - (IsVkDown('A') ? 1.0f : 0.0f);
+            const float sy = (IsVkDown('W') ? 1.0f : 0.0f) - (IsVkDown('S') ? 1.0f : 0.0f);
+            raw::v60::TriggerDirectionalDodgeV60(sx, (sx == 0.0f && sy == 0.0f) ? -1.0f : sy, IsVkDown('V'));
+        }
+        const float cw[3] = {raw::v60::GlobalV60Director().liveClashX.load(), raw::v60::GlobalV60Director().liveClashY.load(), raw::v60::GlobalV60Director().liveClashZ.load()};
+        const float cyaw = raw::v60::GlobalV60Director().liveClashYaw.load();
+        const uint32_t lh = raw::v50::GlobalLockOnDirector().lockedHandle.load();
+        const bool nowParry = IsVkDown(VK_RBUTTON) || IsVkDown('Q');
+        const bool nowRip = IsVkDown('R');
+        const bool nowElem = IsVkDown('G');
+        const bool nowAtk = IsVkDown(VK_LBUTTON);
+        if (nowParry && !s_prevParryKey) { (void)raw::v60::TriggerLiveParryOrRiposteV60(false, lh); raw::v70::TriggerElementalCleaveArcV70(cw, cyaw, 86.0f, -1, 0.42f); }
+        if (nowRip && !s_prevRipKey)     { (void)raw::v60::TriggerLiveParryOrRiposteV60(true, lh);  raw::v70::TriggerElementalCleaveArcV70(cw, cyaw, 96.0f, -1, 0.48f); }
+        if (nowElem && !s_prevElemKey)   { const int32_t nxt = (raw::v70::GlobalTrailDirectorV70().activeElem.load() + 1) & 3; raw::v70::TriggerElementalCleaveArcV70(cw, cyaw, 92.0f, nxt, 0.45f); }
+        if (nowAtk && !s_prevAtkKey)     { raw::v70::TriggerElementalCleaveArcV70(cw, cyaw, 90.0f, -1, 0.38f); }
+        s_prevDodgeKey = nowDodge; s_prevParryKey = nowParry; s_prevRipKey = nowRip; s_prevElemKey = nowElem; s_prevAtkKey = nowAtk;
         if (sample.ctrlDown) {
             sample.f8Down  = IsVkDown(VK_F8);
             sample.f9Down  = IsVkDown(VK_F9);

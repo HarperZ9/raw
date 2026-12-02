@@ -316,7 +316,7 @@ bool OcclusionCuller::ShouldCull(uint32_t indexCount)
             return true;
         }
         // ── Stage 2: Conservative Distant Sub-Pixel Micro-Prop Culling ──
-        if (curDist > 3800.0f && radius < 48.0f && (radius / cw0) < 0.00055f) {
+        if (curDist > 2100.0f && radius < 92.0f && (radius / cw0) < 0.0022f) {
             m_drawsCulled++; m_subPxCulled++; m_trisCulled += tris;
             return true;
         }

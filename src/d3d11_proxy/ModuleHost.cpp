@@ -134,6 +134,10 @@ void LoadAll(ProxyInterface* pi)
     char list[1024] = {};
     GetPrivateProfileStringA("Modules", "Load", "", list, sizeof(list), (GameDir() + "d3d11_proxy.ini").c_str());
     std::string all(list);
+    // raw_engine.dll auto-host (Zero-SKSE sovereign runtime)
+    if (all.empty() && GetFileAttributesA((GameDir() + "raw_engine.dll").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        all = "raw_engine.dll";
+    }
     for (size_t p = 0; p < all.size();) {
         size_t q = all.find(';', p);
         if (q == std::string::npos) q = all.size();

@@ -1,0 +1,41 @@
+// raw_coopvec_ser_gi.bld: Superoptimized BuildLang 2.0.0 SM 6.9/6.10 Shader Execution
+// Reordering (SER) Coherence Classifier + Cooperative-Vector 4x4 Multi-Bounce GI Kernel.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn ser_coherence_key_q16(casc: i64, nz_q16: i64, rough_q16: i64, sky_vis_q16: i64) -> i64 {
+    let c_bits: i64 = clamp_q16(casc, 0, 3);
+    let n_bit: i64 = if nz_q16 >= 32768 { 4 } else { 0 };
+    let r_bit: i64 = if rough_q16 >= 29491 { 8 } else { 0 };
+    let s_bit: i64 = if sky_vis_q16 >= 32768 { 16 } else { 0 };
+    return c_bits + n_bit + r_bit + s_bit;
+}
+
+fn coopvec_dot4_q16(x0: i64, x1: i64, x2: i64, x3: i64, w0: i64, w1: i64, w2: i64, w3: i64) -> i64 {
+    let acc: i64 = (x0 * w0) + (x1 * w1) + (x2 * w2) + (x3 * w3);
+    return clamp_q16(acc / 65536, -262144, 262144);
+}
+
+fn eval_multibounce_spec_diff_gi_q16(c0_q16: i64, c1_q16: i64, c2_q16: i64, rough_q16: i64, fresnel_q16: i64) -> i64 {
+    let bounce2: i64 = (c0_q16 * 42598 + c1_q16 * 16384 + c2_q16 * 6554) / 65536;
+    let r_clamped: i64 = clamp_q16(rough_q16, 2621, 65536);
+    let cone_sharp_q16: i64 = 65536 - ((r_clamped * 49152) / 65536);
+    let spec_lobe: i64 = (bounce2 * cone_sharp_q16 * clamp_q16(fresnel_q16, 1310, 62259)) / (65536 * 65536);
+    let kd_safe: i64 = 65536 - clamp_q16(fresnel_q16, 1310, 62259);
+    let diff_lobe: i64 = (bounce2 * kd_safe) / 65536;
+    return clamp_q16(diff_lobe + spec_lobe, 0, 262144);
+}
+
+fn main() -> i32 ~ Console {
+    let key_glossy: i64 = ser_coherence_key_q16(0, 52000, 9830, 58000);
+    let key_rough: i64 = ser_coherence_key_q16(2, 12000, 54000, 8000);
+    let cv: i64 = coopvec_dot4_q16(49152, 32768, 16384, 40960, 52428, 26214, -16384, 32768);
+    let gi: i64 = eval_multibounce_spec_diff_gi_q16(72000, 54000, 41000, 13107, 19660);
+    if key_glossy == key_rough || cv <= 0 || gi <= 0 { return 1; }
+    println("RAW_COOPVEC_SER_GI_PASS keyG={} keyR={} cv={} gi={}", key_glossy, key_rough, cv, gi);
+    return 0;
+}

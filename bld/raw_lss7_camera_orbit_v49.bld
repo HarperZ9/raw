@@ -1,0 +1,75 @@
+// raw_lss7_camera_orbit_v49.bld: BuildLang 2.0.0 Sovereign v4.9 Apex-Orbit + RawLSS 7.0 Kernel
+// Combines TESCamera::SetState 3rd-Person Combat Orbit Kinematics, 4-Phase Exterior Pass Cadence,
+// and RawLSS 7.0 Sub-Pixel Spectral Confidence Gate (0 ULP C++23 parity, zero em/en dashes).
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn wrap_pi_q16(angle_q16: i64) -> i64 {
+    let pi_q16: i64 = 205887;
+    let two_pi_q16: i64 = 411775;
+    let mut a: i64 = angle_q16;
+    if a > pi_q16 { a = a - two_pi_q16; }
+    if a < -pi_q16 { a = a + two_pi_q16; }
+    return a;
+}
+
+fn step_combat_orbit_yaw_q16(cur_yaw_q16: i64, rate_q16_s: i64, dt_usec: i64) -> i64 {
+    let dt_safe: i64 = clamp_q16(dt_usec, 1000, 50000);
+    let r_safe: i64 = clamp_q16(rate_q16_s, -262144, 262144);
+    let delta_q16: i64 = (r_safe * dt_safe) / 1000000;
+    return wrap_pi_q16(cur_yaw_q16 + delta_q16);
+}
+
+fn compute_combat_orbit_zoom_q16(speed_u_s: i64, weapon_mass_kg_q16: i64) -> i64 {
+    let v_safe: i64 = clamp_q16(speed_u_s, 0, 550);
+    let m_safe: i64 = clamp_q16(weapon_mass_kg_q16, 65536, 1310720);
+    let base_zoom_q16: i64 = 18350;
+    let speed_add_q16: i64 = (v_safe * 12) / 1;
+    let mass_add_q16: i64 = m_safe / 256;
+    return clamp_q16(base_zoom_q16 + speed_add_q16 + mass_add_q16, 14418, 31457);
+}
+
+fn schedule_pass_mask_v49(frame_idx: i64, is_interior: i64, rawlss7_on: i64) -> i64 {
+    // Bit 0: 2x cloud raymarch (even phases -> zero sky-edge fringe), Bit 1: world pde + nrc,
+    // Bit 2: gi atrous 1, Bit 3: gi atrous 2, Bit 4: half-res vol march, Bit 5: 3D froxel, Bit 6: rawlss7
+    let warmup: i64 = if frame_idx < 4 { 1 } else { 0 };
+    let phase: i64 = frame_idx & 3;
+    let b_cloud: i64 = if warmup != 0 || (phase & 1) == 0 { 1 } else { 0 };
+    let b_vol: i64 = if warmup != 0 || phase == 1 { 16 } else { 0 };
+    let b_frox: i64 = if warmup != 0 || phase == 2 { 32 } else { 0 };
+    let b_sim: i64 = if warmup != 0 || phase == 3 { 2 } else { 0 };
+    let b_gi1: i64 = if is_interior != 0 || warmup != 0 || phase == 3 { 4 } else { 0 };
+    let b_gi2: i64 = if is_interior != 0 { 8 } else { 0 };
+    let b_rlss7: i64 = if rawlss7_on != 0 { 64 } else { 0 };
+    return b_cloud + b_sim + b_gi1 + b_gi2 + b_vol + b_frox + b_rlss7;
+}
+
+fn eval_rawlss7_trust_q16(depth_disocc_q16: i64, mv_div_q16: i64, fol_lift_q16: i64, is_thin: i64) -> i64 {
+    let d_term: i64 = (depth_disocc_q16 * 44564) / 65536;
+    let m_term: i64 = (mv_div_q16 * 38011) / 65536;
+    let react_q16: i64 = clamp_q16(d_term + m_term, 0, 63570);
+    let fol_pen: i64 = if is_thin != 0 { (fol_lift_q16 * 14418) / 65536 } else { 0 };
+    let keep_q16: i64 = 65536 - react_q16;
+    let base_w_q16: i64 = clamp_q16(56361 - fol_pen, 13107, 61604);
+    return clamp_q16((keep_q16 * base_w_q16) / 65536, 1311, 61604);
+}
+
+fn main() -> i32 ~ Console {
+    let y1: i64 = step_combat_orbit_yaw_q16(26214, 32768, 16667);
+    let zm: i64 = compute_combat_orbit_zoom_q16(415, 707788);
+    let p0: i64 = schedule_pass_mask_v49(8, 0, 1);
+    let p1: i64 = schedule_pass_mask_v49(9, 0, 1);
+    let p2: i64 = schedule_pass_mask_v49(10, 0, 1);
+    let p3: i64 = schedule_pass_mask_v49(11, 0, 1);
+    let tr_static: i64 = eval_rawlss7_trust_q16(0, 0, 19660, 0);
+    let tr_disocc: i64 = eval_rawlss7_trust_q16(58982, 52428, 0, 0);
+    if y1 <= 26214 || zm < 18350 || zm > 31457 { return 1; }
+    if p0 != 65 || p1 != 80 || p2 != 97 || p3 != 70 { return 2; }
+    if tr_static <= tr_disocc { return 3; }
+    println("RAW_APEX_V49_LSS7_ORBIT_PASS y1={} zm={} masks={}/{}/{}/{} trust={}/{}", y1, zm, p0, p1, p2, p3, tr_static, tr_disocc);
+    return 0;
+}

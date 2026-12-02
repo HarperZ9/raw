@@ -1,6 +1,6 @@
 // RawAnimKinematics.bld: RAW Engine Deterministic Inverse Kinematics, Spring Dynamics, Cinematic Post-FX,
 // VRAM Tiering & Shout Recovery Kernels in BuildLang 1.4.0.
-// Counterparts to RawAnimIkSolver.cpp, RawPostCinematicSim.hlsl, rt_profile_presets.cpp, and rt_shouts_survival_gmst.cpp:
+// Counterparts to RawAnimIkSolver.cpp, RawPostCinematicSim.hlsl, rt_profile_presets.cpp & rt_shouts_survival_gmst.cpp:
 //   1. ik_two_bone_knee_rad - Exact law-of-cosines 2-bone IK interior knee angle (radians)
 //   2. spring_damper_step   - Analytical unconditionally-stable critically damped spring step
 //   3. coc_bokeh_radius_px  - Thin-lens physical Circle-of-Confusion bokeh radius (pixels)
@@ -61,7 +61,9 @@ fn spring_damper_step(pos: f64, vel: f64, target: f64, omega: f64, dt_sec: f64) 
 
 // 3. Thin-lens physical Circle-of-Confusion (CoC) bokeh radius in pixels (signed: <0 near, >0 far).
 // Matches src/d3d12_bridge/shaders/RawPostCinematicSim.hlsl physical depth-of-field pass.
-fn coc_bokeh_radius_px(depth_m: f64, focus_m: f64, focal_mm: f64, f_stop: f64, sensor_h_mm: f64, viewport_h_px: f64, max_radius_px: f64) -> f64 {
+fn coc_bokeh_radius_px(
+    depth_m: f64, focus_m: f64, focal_mm: f64, f_stop: f64, sensor_h_mm: f64, viewport_h_px: f64, max_radius_px: f64
+) -> f64 {
     let f_m: f64 = max_f64(focal_mm, 1.0) * 0.001;
     let z: f64 = max_f64(depth_m, f_m + 0.05);
     let z_f: f64 = max_f64(focus_m, f_m + 0.05);

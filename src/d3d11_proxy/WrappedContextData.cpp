@@ -41,7 +41,7 @@ static void EmitCbSizeMismatch(const void* ptr, unsigned wrote, unsigned cap)
 void STDMETHODCALLTYPE WrappedContext::UpdateSubresource(ID3D11Resource* pDst, UINT DstSub, const D3D11_BOX* pDstBox, const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch)
 {
     // Tier 1.2: witness a constant buffer written past its capacity
-    if (pDst && pDstBox) {
+    if (g_frameLedgerArmed && pDst && pDstBox) {
         ID3D11Buffer* buf = nullptr;
         if (SUCCEEDED(pDst->QueryInterface(__uuidof(ID3D11Buffer), reinterpret_cast<void**>(&buf))) && buf) {
             D3D11_BUFFER_DESC bd; buf->GetDesc(&bd);

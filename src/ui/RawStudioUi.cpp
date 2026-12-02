@@ -14,15 +14,15 @@ namespace {
 
 WorldSimTuning g_worldSim{};
 
-// Layout constants (landmarks keep their place across visits per DESIGN-RULES.md).
-constexpr int kHeaderH    = 52;
-constexpr int kFooterH    = 34;
-constexpr int kRailW      = 206;
-constexpr int kInspectW   = 312;
-constexpr int kRowH       = 30;
-constexpr int kRowPadY    = 12;
-constexpr int kSliderW    = 124;
-constexpr int kSliderPadR = 16;
+// High-DPI 1080p/1440p/4K Studio Layout constants (post-upscale native backbuffer resolution).
+constexpr int kHeaderH    = 64;
+constexpr int kFooterH    = 42;
+constexpr int kRailW      = 258;
+constexpr int kInspectW   = 372;
+constexpr int kRowH       = 38;
+constexpr int kRowPadY    = 14;
+constexpr int kSliderW    = 168;
+constexpr int kSliderPadR = 20;
 
 struct Canvas {
     uint8_t* bgra = nullptr;
@@ -123,21 +123,16 @@ struct Canvas {
         }
     }
 
-    // Crisp anti-aliased Studio vector cursor (visible even when Skyrim hides the Win32 cursor).
+    // High-visibility filled anti-aliased 26px Studio pointer cursor (always visible in-game & in captures).
     void DrawCursor(int mx, int my, Rgb8 fill, Rgb8 outline) {
-        static const float kPts[7][2] = {
-            {0, 0}, {0, 17}, {4.5f, 13.0f}, {8.2f, 19.5f}, {10.5f, 18.2f}, {6.8f, 11.8f}, {12.5f, 11.8f}
-        };
-        for (int i = 0; i < 7; ++i) {
-            const int j = (i + 1) % 7;
-            DrawLineAA(float(mx) + kPts[i][0], float(my) + kPts[i][1],
-                       float(mx) + kPts[j][0], float(my) + kPts[j][1], 2.4f, outline);
+        for (int dy = 0; dy <= 24; ++dy) {
+            const int span = (dy <= 16) ? ((dy * 11) / 16) : (11 - ((dy - 16) * 6) / 8);
+            for (int dx = -1; dx <= span + 1; ++dx) {
+                const bool edge = (dx <= 0 || dx >= span || dy == 0 || (dy == 16 && dx > 6) || dy == 24);
+                BlendPx(mx + dx, my + dy, edge ? outline : fill, 1.0f);
+            }
         }
-        for (int i = 0; i < 7; ++i) {
-            const int j = (i + 1) % 7;
-            DrawLineAA(float(mx) + kPts[i][0], float(my) + kPts[i][1],
-                       float(mx) + kPts[j][0], float(my) + kPts[j][1], 1.2f, fill);
-        }
+        DrawVerdictGlyph(float(mx), float(my), 2.8f, VerdictGlyph::FilledDisc, Rgb8{245, 190, 70, 255});
     }
 };
 
@@ -156,9 +151,9 @@ struct LayoutRects {
 
 LayoutRects ComputeLayout(uint32_t maxW, uint32_t maxH) {
     LayoutRects r{};
-    r.panelW = int(std::min<uint32_t>(maxW, 1180u));
-    r.panelH = int(std::min<uint32_t>(maxH, 680u));
-    const bool showInsp = (r.panelW >= 920);
+    r.panelW = int(std::min<uint32_t>(maxW, 1520u));
+    r.panelH = int(std::min<uint32_t>(maxH, 860u));
+    const bool showInsp = (r.panelW >= 1060);
     r.listX0 = kRailW;
     r.inspX0 = showInsp ? (r.panelW - kInspectW) : r.panelW;
     r.inspX1 = r.panelW;
@@ -166,14 +161,15 @@ LayoutRects ComputeLayout(uint32_t maxW, uint32_t maxH) {
     r.listY0 = kHeaderH;
     r.listY1 = r.panelH - kFooterH;
     r.wheelCx = r.inspX0 + (r.inspX1 - r.inspX0) / 2;
-    r.wheelCy = kHeaderH + 92;
-    r.wheelRad = 54;
+    r.wheelCy = kHeaderH + 112;
+    r.wheelRad = 66;
+    r.btnY0 = 15; r.btnY1 = 49;
 
-    int rx = r.panelW - 14;
-    r.btnExportX1 = rx; r.btnExportX0 = rx - 68; rx -= 76;
-    r.btnSaveX1   = rx; r.btnSaveX0   = rx - 58; rx -= 66;
-    r.btnMotionX1 = rx; r.btnMotionX0 = rx - 76; rx -= 84;
-    r.btnThemeX1  = rx; r.btnThemeX0  = rx - 66;
+    int rx = r.panelW - 18;
+    r.btnExportX1 = rx; r.btnExportX0 = rx - 86; rx -= 96;
+    r.btnSaveX1   = rx; r.btnSaveX0   = rx - 74; rx -= 84;
+    r.btnMotionX1 = rx; r.btnMotionX0 = rx - 94; rx -= 104;
+    r.btnThemeX1  = rx; r.btnThemeX0  = rx - 82;
     return r;
 }
 
@@ -224,9 +220,9 @@ StudioHitResult RawStudioUi::HitTest(int32_t panelOriginX, int32_t panelOriginY,
         if (lx >= L.btnExportX0 && lx <= L.btnExportX1) hit.exportClicked = true;
     }
 
-    // Left domain rail
-    if (lx >= 8 && lx < kRailW - 8 && ly >= kHeaderH + 12) {
-        const int tabIdx = (ly - (kHeaderH + 12)) / 36;
+    // Left domain rail (46px spacious domain buttons)
+    if (lx >= 10 && lx < kRailW - 10 && ly >= kHeaderH + 14) {
+        const int tabIdx = (ly - (kHeaderH + 14)) / 46;
         if (tabIdx >= 0 && tabIdx < kDomainCount) {
             hit.hoveredTab = tabIdx;
             if (input.mousePressed) hit.clickedTab = tabIdx;
@@ -322,10 +318,10 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
     drawBtn(L.btnSaveX0, L.btnSaveX1, false);
     drawBtn(L.btnExportX0, L.btnExportX1, false);
 
-    // 2. Left navigation rail (10 fixed-position domains)
+    // 2. Left navigation rail (10 spacious 46px fixed-position domains)
     for (int i = 0; i < kDomainCount; ++i) {
-        const int y0 = kHeaderH + 12 + i * 36;
-        const int y1 = y0 + 30;
+        const int y0 = kHeaderH + 14 + i * 46;
+        const int y1 = y0 + 38;
         const bool isAct = (i == activeTab);
         const bool isHov = (i == hoveredTab);
         if (isAct) {
@@ -420,7 +416,7 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
         cv.DrawVerdictGlyph(dotX, dotY, 3.6f, VerdictGlyph::FilledDisc, P.accentLead);
 
         // 4b. Mechanical Aperture Iris (anti-aliased blades)
-        const int iCy = L.wheelCy + 132;
+        const int iCy = L.wheelCy + 156;
         const float openT = std::clamp(1.0f - (std::log2(std::max(tel.dofFStop, 0.95f)) / 4.0f), 0.18f, 0.94f);
         const float iRad = 38.0f * openT;
         cv.DrawVerdictGlyph(float(L.wheelCx), float(iCy), 42.0f, VerdictGlyph::HollowRing, P.borderStrong);
@@ -470,10 +466,10 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
     // 5. Crisp ClearType typography pass (Hanken Grotesk fallback -> Segoe UI + Consolas)
     GdiFlush();
     SetBkMode(dc, TRANSPARENT);
-    HFONT fTitle = CreateFontA(16, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
-    HFONT fUi    = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
-    HFONT fSmall = CreateFontA(13, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
-    HFONT fMono  = CreateFontA(14, 0, 0, 0, FW_MEDIUM, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");
+    HFONT fTitle = CreateFontA(21, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    HFONT fUi    = CreateFontA(18, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    HFONT fSmall = CreateFontA(15, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, DEFAULT_PITCH, "Segoe UI");
+    HFONT fMono  = CreateFontA(17, 0, 0, 0, FW_MEDIUM, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");
     HGDIOBJ oldF = SelectObject(dc, fTitle);
 
     auto txt = [&](int x, int y, Rgb8 col, HFONT fnt, const char* s) {
@@ -482,27 +478,27 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
         TextOutA(dc, x, y, s, int(std::strlen(s)));
     };
 
-    // Header copy
-    txt(16, 15, P.inkPrimary, fTitle, "THE PLAYGROUND  |  RAW DX12 STUDIO");
+    // Header copy (crisp 1080p/4K spacing)
+    txt(20, 20, P.inkPrimary, fTitle, "RAW DX12 STUDIO  |  LIVE ENGINE CONTROL");
     char perfBuf[160];
-    std::snprintf(perfBuf, sizeof perfBuf, "%.1f FPS  %.1f ms  |  %s  |  %s%s",
+    std::snprintf(perfBuf, sizeof perfBuf, "%.1f FPS (%.1f ms)  |  %s  |  %s%s",
                   tel.fps, tel.frameMs,
-                  tel.sm69Active ? "SM 6.9 DXIL 1.9" : "SM 6.6",
-                  input.activeDevice == InputDevice::Gamepad ? "PAD" : "KBM",
+                  tel.sm69Active ? "DXR 1.2 + SM 6.9/6.10" : "SM 6.6",
+                  input.activeDevice == InputDevice::Gamepad ? "PAD" : "MOUSE+KB",
                   tel.statusMessage.empty() ? "" : tel.statusMessage.c_str());
-    txt(318, 17, P.inkSecondary, fMono, perfBuf);
+    txt(438, 22, P.inkSecondary, fMono, perfBuf);
 
-    txt(L.btnThemeX0 + 12,  L.btnY0 + 6, P.inkPrimary, fSmall, sim.darkTheme ? "LIGHT" : "DARK");
-    txt(L.btnMotionX0 + 10, L.btnY0 + 6, P.inkPrimary, fSmall, sim.reducedMotion ? "STILL" : "MOTION");
-    txt(L.btnSaveX0 + 13,   L.btnY0 + 6, P.inkPrimary, fSmall, "SAVE");
-    txt(L.btnExportX0 + 11, L.btnY0 + 6, P.inkPrimary, fSmall, "EXPORT");
+    txt(L.btnThemeX0 + 16,  L.btnY0 + 8, P.inkPrimary, fSmall, sim.darkTheme ? "LIGHT" : "DARK");
+    txt(L.btnMotionX0 + 14, L.btnY0 + 8, P.inkPrimary, fSmall, sim.reducedMotion ? "STILL" : "MOTION");
+    txt(L.btnSaveX0 + 17,   L.btnY0 + 8, P.inkPrimary, fSmall, "SAVE");
+    txt(L.btnExportX0 + 14, L.btnY0 + 8, P.inkPrimary, fSmall, "EXPORT");
 
     // Left domain rail labels
     for (int i = 0; i < kDomainCount; ++i) {
-        const int y0 = kHeaderH + 12 + i * 36;
+        const int y0 = kHeaderH + 14 + i * 46;
         const bool isAct = (i == activeTab);
-        txt(36, y0 + 7, isAct ? P.accentLead : P.inkMuted, fMono, DomainCode(i));
-        txt(58, y0 + 7, isAct ? P.inkPrimary : P.inkSecondary, fUi, DomainName(i));
+        txt(36, y0 + 9, isAct ? P.accentLead : P.inkMuted, fMono, DomainCode(i));
+        txt(64, y0 + 9, isAct ? P.inkPrimary : P.inkSecondary, fUi, DomainName(i));
     }
 
     // Center row labels & readouts
@@ -510,15 +506,16 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
         const int vis = r - scrollOffset;
         const int y0 = L.listY0 + kRowPadY + vis * kRowH;
         const bool isSel = (r == selectedRow);
+        const bool isHov = (r == hoveredRow);
         const auto& row = rows[size_t(r)];
-        txt(L.listX0 + 34, y0 + 6, isSel ? P.accentLead : P.inkPrimary, fUi, row.label.c_str());
+        txt(L.listX0 + 36, y0 + 8, (isSel || isHov) ? P.accentLead : P.inkPrimary, fUi, row.label.c_str());
         if (row.kind == RowKind::Toggle) {
-            txt(sx1 - 40, y0 + 6, row.boolVal ? P.accentPass : P.inkMuted, fMono, row.boolVal ? "ON" : "OFF");
+            txt(sx1 - 44, y0 + 8, row.boolVal ? P.accentPass : P.inkMuted, fMono, row.boolVal ? "ON" : "OFF");
         } else if (row.kind == RowKind::Slider) {
-            txt(sx0 - 78, y0 + 6, isSel ? P.inkPrimary : P.inkSecondary, fMono, row.valueText.c_str());
+            txt(sx0 - 94, y0 + 8, (isSel || isHov) ? P.inkPrimary : P.inkSecondary, fMono, row.valueText.c_str());
         } else {
-            const int vX = std::max(L.listX0 + 230, sx1 - int(row.valueText.size()) * 8 - 8);
-            txt(vX, y0 + 6, isSel ? P.accentLead : P.inkSecondary, fMono, row.valueText.c_str());
+            const int vX = std::max(L.listX0 + 290, sx1 - int(row.valueText.size()) * 10 - 10);
+            txt(vX, y0 + 8, (isSel || isHov) ? P.accentLead : P.inkSecondary, fMono, row.valueText.c_str());
         }
     }
 
@@ -529,7 +526,7 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
         std::snprintf(wbStr, sizeof wbStr, "%.0f K  |  SAT %.2fx", tel.colorTempK, tel.oklabSat);
         txt(L.inspX0 + 18, L.wheelCy + L.wheelRad + 8, P.inkSecondary, fMono, wbStr);
 
-        const int iCy = L.wheelCy + 132;
+        const int iCy = L.wheelCy + 156;
         char irisStr[48];
         std::snprintf(irisStr, sizeof irisStr, "APERTURE  %.0fmm f/%.1f", tel.dofFocalMm, tel.dofFStop);
         txt(L.inspX0 + 18, iCy - 56, P.inkMuted, fSmall, irisStr);
@@ -544,7 +541,7 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
             char t1[64], t2[64], t3[64];
             std::snprintf(t1, sizeof t1, "Subdiv: %dx  Snow: %.1fu", sim.geomSubdivLevel, tel.snowDepthAvgU);
             std::snprintf(t2, sizeof t2, "NavMesh: %d  AI: %d  IK: %d", tel.activeNavNodes, tel.activeAiAgents, tel.activeIkActors);
-            std::snprintf(t3, sizeof t3, "Zero-SKSE Runtime Active");
+            std::snprintf(t3, sizeof t3, "Zero-SKSE | 3-Casc-E8 + BC7/BC5-SRV + 2xCull");
             txt(L.inspX0 + 28, cy0 + 34, P.inkSecondary, fMono, t1);
             txt(L.inspX0 + 28, cy0 + 52, P.inkSecondary, fMono, t2);
             txt(L.inspX0 + 28, cy0 + 70, P.accentPass, fSmall, t3);

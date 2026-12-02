@@ -191,6 +191,8 @@ STDMETHODIMP SwapChain::Present(UINT sync, UINT flags)
     ctx->MarkDirty(D_SCAN);
     ctx->FrameRuns();
     const uint64_t serial = ctx->FlushInternal();
+    static const int s_forceSync0 = GetPrivateProfileIntA("Translate", "ForceSync0", 1, "d3d11_proxy.ini");
+    if (s_forceSync0 != 0 && tearing_) sync = 0;
     // Sync 0 is a tearing present when the chain allows it; the flag is invalid with any other interval.
     if (sync == 0 && tearing_ && !(flags & DXGI_PRESENT_TEST)) flags |= DXGI_PRESENT_ALLOW_TEARING;
     HRESULT hr = sc_->Present(sync, flags);

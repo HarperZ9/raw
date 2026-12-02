@@ -1,0 +1,146 @@
+// raw_apex_v70_fdn8_trails_4k.bld
+// Sovereign Engine v7.0 ("Apex-70"): Spatial FDN-8 Chladni Modal Steel Clash & Poise Audio,
+// Woodworth Spherical-Head Binaural ITD/ILD, 3D Catmull-Rom Weapon Trail Ribbons, and
+// Wien Blackbody Fire / Warren-Brandt Frost Elemental Arcs Reference Kernel.
+// Pure BuildLang 2.0.0. Original work, MIT. Zero UTF-8 em/en dashes.
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn abs_i64(v: i64) -> i64 {
+    if v < 0 { return -v; }
+    return v;
+}
+
+fn eval_chladni_mode_freq_hz(f1_hz: i64, mode_idx: i64) -> i64 {
+    let f_base: i64 = clamp_i64(f1_hz, 180, 2600);
+    let ratio_milli: i64 = if mode_idx <= 0 {
+        1000
+    } else {
+        if mode_idx == 1 {
+            2756
+        } else {
+            if mode_idx == 2 {
+                5404
+            } else {
+                if mode_idx == 3 {
+                    8933
+                } else {
+                    if mode_idx == 4 { 13344 } else { 18637 }
+                }
+            }
+        }
+    };
+    return clamp_i64((f_base * ratio_milli) / 1000, 180, 21500);
+}
+
+fn eval_poise_shatter_sub_hz(posture_q16: i64, broken: i64) -> i64 {
+    if broken != 0 {
+        return 36;
+    }
+    let p_clamped: i64 = clamp_i64(posture_q16, 0, 65536);
+    let drop_hz: i64 = (p_clamped * 88) / 65536;
+    return clamp_i64(144 - drop_hz, 52, 144);
+}
+
+fn eval_woodworth_itd_samples(az_rad_q16: i64, sin_az_q16: i64, sample_rate: i64) -> i64 {
+    // Woodworth spherical head model: d_tau = (a_head / c_sound) * (az + sin(az))
+    // a_head / c_sound = 0.0875m / 343.0m/s = 0.0002551s -> 16.718 in Q16.16 milliseconds, or 12.245 samples/rad at 48kHz.
+    let sum_q16: i64 = clamp_i64(az_rad_q16 + sin_az_q16, -168662, 168662);
+    let sr_clamped: i64 = clamp_i64(sample_rate, 24000, 96000);
+    let num: i64 = ((sum_q16 * 875) / 3430) * sr_clamped;
+    return clamp_i64(num / 65536000, -42, 42);
+}
+
+fn eval_head_shadow_ild_q16(sin_az_q16: i64, ear_sign: i64) -> i64 {
+    // ear_sign = -1 for left ear, +1 for right ear; sin_az > 0 means source is to the right.
+    let toward_q16: i64 = (clamp_i64(sin_az_q16, -65536, 65536) * ear_sign);
+    if toward_q16 >= 0 {
+        return clamp_i64(65536 + (toward_q16 * 9830) / 65536, 65536, 75366);
+    }
+    let contra_q16: i64 = -toward_q16;
+    return clamp_i64(65536 - (contra_q16 * 43253) / 65536, 22283, 65536);
+}
+
+fn step_fdn8_hadamard_l1_q16(x0_q16: i64, damp_q16: i64, steps: i64) -> i64 {
+    let mut s0: i64 = x0_q16;
+    let mut s1: i64 = 0;
+    let mut s2: i64 = 0;
+    let mut s3: i64 = 0;
+    let mut s4: i64 = 0;
+    let mut s5: i64 = 0;
+    let mut s6: i64 = 0;
+    let mut s7: i64 = 0;
+    let d_safe: i64 = clamp_i64(damp_q16, 16384, 64880);
+    let n_steps: i64 = clamp_i64(steps, 1, 32);
+    let mut it: i64 = 0;
+    while it < n_steps {
+        let a0: i64 = s0 + s1; let a1: i64 = s0 - s1;
+        let a2: i64 = s2 + s3; let a3: i64 = s2 - s3;
+        let a4: i64 = s4 + s5; let a5: i64 = s4 - s5;
+        let a6: i64 = s6 + s7; let a7: i64 = s6 - s7;
+        let b0: i64 = a0 + a2; let b1: i64 = a1 + a3;
+        let b2: i64 = a0 - a2; let b3: i64 = a1 - a3;
+        let b4: i64 = a4 + a6; let b5: i64 = a5 + a7;
+        let b6: i64 = a4 - a6; let b7: i64 = a5 - a7;
+        s0 = (((b0 + b4) * 362) / 1024 * d_safe) / 65536;
+        s1 = (((b1 + b5) * 362) / 1024 * d_safe) / 65536;
+        s2 = (((b2 + b6) * 362) / 1024 * d_safe) / 65536;
+        s3 = (((b3 + b7) * 362) / 1024 * d_safe) / 65536;
+        s4 = (((b0 - b4) * 362) / 1024 * d_safe) / 65536;
+        s5 = (((b1 - b5) * 362) / 1024 * d_safe) / 65536;
+        s6 = (((b2 - b6) * 362) / 1024 * d_safe) / 65536;
+        s7 = (((b3 - b7) * 362) / 1024 * d_safe) / 65536;
+        it = it + 1;
+    }
+    return abs_i64(s0) + abs_i64(s1) + abs_i64(s2) + abs_i64(s3) + abs_i64(s4) + abs_i64(s5) + abs_i64(s6) + abs_i64(s7);
+}
+
+fn eval_catmull_rom_q16(p0: i64, p1: i64, p2: i64, p3: i64, t_q16: i64) -> i64 {
+    let t: i64 = clamp_i64(t_q16, 0, 65536);
+    let t2: i64 = (t * t) / 65536;
+    let t3: i64 = (t2 * t) / 65536;
+    let c0: i64 = 2 * p1;
+    let c1: i64 = p2 - p0;
+    let c2: i64 = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+    let c3: i64 = -p0 + 3 * p1 - 3 * p2 + p3;
+    return (c0 * 65536 + c1 * t + c2 * t2 + c3 * t3) / 131072;
+}
+
+fn eval_elemental_arc_temp_k(elem_kind: i64, u_age_q16: i64, omega_q16: i64) -> i64 {
+    let u: i64 = clamp_i64(u_age_q16, 0, 65536);
+    let om_boost: i64 = clamp_i64(omega_q16 / 2048, 0, 520);
+    if elem_kind == 1 {
+        let cool: i64 = (u * 2280) / 65536;
+        return clamp_i64(3460 + om_boost - cool, 1120, 3980);
+    }
+    if elem_kind == 2 {
+        return clamp_i64(9400 + om_boost - (u * 1800) / 65536, 7200, 10200);
+    }
+    return clamp_i64(5600 + om_boost - (u * 1200) / 65536, 4000, 6500);
+}
+
+fn main() -> i64 ~ Console {
+    let m0: i64 = eval_chladni_mode_freq_hz(760, 0);
+    let m3: i64 = eval_chladni_mode_freq_hz(760, 3);
+    let sub_fresh: i64 = eval_poise_shatter_sub_hz(8192, 0);
+    let sub_brk: i64 = eval_poise_shatter_sub_hz(65536, 1);
+    let itd_r: i64 = eval_woodworth_itd_samples(68500, 56755, 48000);
+    let ild_r: i64 = eval_head_shadow_ild_q16(56755, 1);
+    let ild_l: i64 = eval_head_shadow_ild_q16(56755, -1);
+    let tail_crypt: i64 = step_fdn8_hadamard_l1_q16(65536, 62259, 8);
+    let tail_open: i64 = step_fdn8_hadamard_l1_q16(65536, 45875, 8);
+    let cr_mid: i64 = eval_catmull_rom_q16(0, 65536, 131072, 196608, 32768);
+    let fire_lead: i64 = eval_elemental_arc_temp_k(1, 0, 786432);
+    let fire_tail: i64 = eval_elemental_arc_temp_k(1, 65536, 786432);
+    if m0 != 760 || m3 <= 6700 { return 1; }
+    if sub_brk >= sub_fresh || sub_brk != 36 { return 2; }
+    if itd_r <= 15 || ild_r <= ild_l { return 3; }
+    if tail_crypt <= tail_open { return 4; }
+    if cr_mid != 98304 || fire_lead <= fire_tail { return 5; }
+    println("RAW_APEX_V70_FDN8_TRAILS_4K_PASS m3={} itd_r={} tail_crypt={} fire_lead={}", m3, itd_r, tail_crypt, fire_lead);
+    return 0;
+}

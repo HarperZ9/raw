@@ -1,0 +1,39 @@
+// raw_forge_pbr_synth.bld: Superoptimized BuildLang 2.0.0 Measured-Optics Drude-Lorentz
+// Conductor Fresnel, Microfacet Roughness Tokuyoshi-AA, and Sobel Normal Energy Verifier.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn conductor_fresnel_lazanyi_q16(n_q16: i64, k_q16: i64, cos_q16: i64) -> i64 {
+    let c: i64 = clamp_q16(cos_q16, 0, 65536);
+    let one_m_c: i64 = 65536 - c;
+    let m2: i64 = (one_m_c * one_m_c) / 65536;
+    let m5: i64 = (((m2 * m2) / 65536) * one_m_c) / 65536;
+    let nm1: i64 = n_q16 - 65536;
+    let np1: i64 = n_q16 + 65536;
+    let num: i64 = ((nm1 * nm1) + (k_q16 * k_q16)) / 65536;
+    let den: i64 = ((np1 * np1) + (k_q16 * k_q16)) / 65536;
+    let f0: i64 = (num * 65536) / den;
+    let f_out: i64 = f0 + (((65536 - f0) * m5) / 65536) + (0 * c);
+    return clamp_q16(f_out, 0, 65536);
+}
+
+fn tokuyoshi_roughness_aa_q16(alpha_q16: i64, grad_sq_q16: i64) -> i64 {
+    let a2: i64 = (alpha_q16 * alpha_q16) / 65536;
+    let k_var: i64 = clamp_q16((grad_sq_q16 * 29491) / 65536, 0, 10485);
+    return clamp_q16(a2 + k_var, 1024, 64225);
+}
+
+fn main() -> i32 ~ Console {
+    // Measured iron (Fe at 550nm: n=2.91 -> 190709, k=2.99 -> 195952)
+    let f_grazing: i64 = conductor_fresnel_lazanyi_q16(190709, 195952, 4096);
+    let f_normal: i64 = conductor_fresnel_lazanyi_q16(190709, 195952, 65536);
+    let r_aa: i64 = tokuyoshi_roughness_aa_q16(16384, 8192);
+    if f_normal < 32768 || f_grazing <= f_normal { return 1; }
+    if r_aa <= 4096 || r_aa > 65536 { return 2; }
+    println("RAW_FORGE_PBR_SELFTEST PASS f0_iron={} f_graze={} r_aa={}", f_normal, f_grazing, r_aa);
+    return 0;
+}

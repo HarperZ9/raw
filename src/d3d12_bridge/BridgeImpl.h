@@ -24,6 +24,7 @@
 #include "RawWaterCausticsHost.h"
 #include "RawSnowDeformHost.h"
 #include "RawOverrideRegistry.h"
+#include "RawBcDdsStreamer.h"
 #include "RawAsyncCompute.h"
 #include "RawIndirectBatch.h"
 #include "../worldgen/RawWorldShowcase.h"
@@ -355,7 +356,8 @@ struct D3D12Bridge::Impl
     uint64_t terrainRenderFrames = 0;
     std::vector<raw::materials::GpuMaterialRecord> materialGpuRecords; // Canonical 64-byte physical material SRV buffer
     raw::assets::OverrideRegistry customOverrides; // Non-NIF/Non-DDS handcrafted override + hot-reload registry
-    RawOverrideRegistry      overrides;    // Creator hot-swap .glb/.obj override registry (raw_assets/overrides/)
+    RawOverrideRegistry      overrides;
+    RawBcDdsStreamer         bcStreamer;    // Creator hot-swap .glb/.obj override registry (raw_assets/overrides/)
     RawAsyncCompute          asyncCompute; // Split-Submit Hardware DX12 Async Compute queue
     RawIndirectBatch         indirect;     // GPU-Driven ExecuteIndirect DrawIndexed + DispatchMesh signatures
     std::vector<RtDraw> pendingDraws;

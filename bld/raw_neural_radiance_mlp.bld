@@ -1,0 +1,89 @@
+// raw_neural_radiance_mlp.bld: Superoptimized BuildLang 2.0.0 3-Cascade (48u/192u/768u)
+// Q16.16 E8 Neural Radiance Clipmap + Online Temporal GPU MLP Weight Trainer.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn relu_q16(x: i64) -> i64 {
+    if x < 0 { return 0; }
+    return x + (0 * x);
+}
+
+fn rational_silu_q16(x: i64) -> i64 {
+    let ax: i64 = if x < 0 { 0 - x } else { x };
+    let sig_q16: i64 = 32768 + ((x * 32768) / (65536 + ax));
+    return (x * sig_q16) / 65536;
+}
+
+fn e8_spatial_hash_q16(wx: i64, wy: i64, wz: i64, nx: i64) -> i64 {
+    let h0: i64 = (wx * 73856093) + (wy * 19349663) + (wz * 83492791) + (nx * 2654435761);
+    let h1: i64 = if h0 < 0 { 0 - h0 } else { h0 };
+    return (h1 % 65536) + 0;
+}
+
+fn e8_cascade_hash_q16(casc: i64, wx: i64, wy: i64, wz: i64, nx: i64) -> i64 {
+    let salt: i64 = (casc + 1) * 40503;
+    return e8_spatial_hash_q16(wx + salt, wy - salt, wz + (casc * 12289), nx);
+}
+
+fn eval_trainable_mlp_radiance_q16(pos_feat: i64, nrm_feat: i64, rough_q16: i64, gi_prior_q16: i64, w0_q16: i64, w1_q16: i64, bias_q16: i64) -> i64 {
+    let w0_s: i64 = clamp_q16(w0_q16, 8192, 114688);
+    let w1_s: i64 = clamp_q16(w1_q16, 4096, 98304);
+    let b_s: i64 = clamp_q16(bias_q16, -24576, 24576);
+    let h0: i64 = relu_q16(((pos_feat * w0_s) + (nrm_feat * 32768) - (rough_q16 * 16384)) / 65536);
+    let h1: i64 = rational_silu_q16(((h0 * 52428) + (gi_prior_q16 * 45875)) / 65536);
+    let residual: i64 = ((h1 * w1_s) / 65536) + gi_prior_q16 + b_s;
+    return clamp_q16(residual, 0, 262144);
+}
+
+fn train_mlp_weight_step_q16(w_cur_q16: i64, feat_q16: i64, err_q16: i64, lr_q16: i64, w_prior_q16: i64) -> i64 {
+    let e_huber: i64 = clamp_q16(err_q16, -32768, 32768);
+    let grad_q16: i64 = (e_huber * clamp_q16(feat_q16, -65536, 65536)) / 65536;
+    let delta_q16: i64 = (grad_q16 * clamp_q16(lr_q16, 256, 16384)) / 65536;
+    let l2_pull: i64 = (w_prior_q16 - w_cur_q16) / 64;
+    return clamp_q16(w_cur_q16 + delta_q16 + l2_pull, 4096, 114688);
+}
+
+fn blend_cascade_radiance_q16(near_q16: i64, far_q16: i64, blend_t_q16: i64) -> i64 {
+    let t_s: i64 = clamp_q16(blend_t_q16, 0, 65536);
+    return ((near_q16 * (65536 - t_s)) + (far_q16 * t_s)) / 65536;
+}
+
+fn demod_reconstruct_furnace_safe_q16(irradiance_q16: i64, albedo_q16: i64, fresnel_q16: i64) -> i64 {
+    let f_safe: i64 = clamp_q16(fresnel_q16, 1310, 64225);
+    let max_alb: i64 = 65536 - f_safe;
+    let alb_eff: i64 = clamp_q16(albedo_q16, 0, max_alb);
+    return (irradiance_q16 * alb_eff) / 65536;
+}
+
+fn main() -> i32 ~ Console {
+    let f0: i64 = e8_cascade_hash_q16(0, 17225, 47204, 128, 32768);
+    let f2: i64 = e8_cascade_hash_q16(2, 17225, 47204, 128, 32768);
+    let target_rad: i64 = 78643;
+    let mut w0: i64 = 49152;
+    let mut w1: i64 = 26214;
+    let mut b0: i64 = 0;
+    let pred0: i64 = eval_trainable_mlp_radiance_q16(f0, 45000, 26214, 39321, w0, w1, b0);
+    let err0: i64 = if target_rad > pred0 { target_rad - pred0 } else { pred0 - target_rad };
+    let mut step: i64 = 0;
+    while step < 12 {
+        let pred: i64 = eval_trainable_mlp_radiance_q16(f0, 45000, 26214, 39321, w0, w1, b0);
+        let err: i64 = target_rad - pred;
+        w0 = train_mlp_weight_step_q16(w0, f0, err, 8192, 49152);
+        w1 = train_mlp_weight_step_q16(w1, 49152, err, 8192, 26214);
+        b0 = clamp_q16(b0 + ((clamp_q16(err, -32768, 32768) * 6144) / 65536), -24576, 24576);
+        step = step + 1;
+    }
+    let pred1: i64 = eval_trainable_mlp_radiance_q16(f0, 45000, 26214, 39321, w0, w1, b0);
+    let far_pred: i64 = eval_trainable_mlp_radiance_q16(f2, 45000, 26214, 36000, w0, w1, b0);
+    let blended: i64 = blend_cascade_radiance_q16(pred1, far_pred, 24576);
+    let err1: i64 = if target_rad > pred1 { target_rad - pred1 } else { pred1 - target_rad };
+    let furnace: i64 = demod_reconstruct_furnace_safe_q16(65536, 65536, 16384);
+    if pred1 <= 0 || blended <= 0 || err1 >= err0 || f0 == f2 { return 1; }
+    if furnace + 16384 > 65536 { return 2; }
+    println("RAW_3CASCADE_E8_MLP_PASS c0_feat={} c2_feat={} err0={} err1={} blend={}", f0, f2, err0, err1, blended);
+    return 0;
+}

@@ -114,7 +114,9 @@ fn dungeon_conn_ratio(room_count: i32, corridor_count: i32, reachable_rooms: i32
 // 6. Weather- and distance-attenuated HUD compass marker scale.
 //    Smoothly shrinks distant markers and further compresses visibility range in fog/blizzard conditions.
 // Matches src/engine_rt/rt_archery_mount_gmst.cpp HUD compass marker GMST curve.
-fn compass_marker_scale(dist_m: f64, near_m: f64, far_m: f64, fog_density01: f64, min_scale: f64, max_scale: f64) -> f64 {
+fn compass_marker_scale(
+    dist_m: f64, near_m: f64, far_m: f64, fog_density01: f64, min_scale: f64, max_scale: f64
+) -> f64 {
     let lo_s: f64 = max_f64(min_scale, 0.1);
     let hi_s: f64 = max_f64(max_scale, lo_s);
     let fog: f64 = clamp_f64(fog_density01, 0.0, 1.0);

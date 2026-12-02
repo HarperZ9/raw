@@ -59,7 +59,9 @@ fn wind_deflection_m(wind_mps: f64, length_m: f64, radius_m: f64, young_gpa: f64
 // 2. Winter snow-load branch cantilever sag (meters):
 //    delta_snow = (w_snow * L^4) / (8 * E * I), where w_snow = snow_kg_m2 * g * foliage_width_m.
 // Matches src/worldgen/RawFloraEngine.cpp winter canopy snow-load droop.
-fn snow_branch_sag_m(snow_load_kg_m2: f64, branch_len_m: f64, radius_m: f64, young_gpa: f64, foliage_width_m: f64) -> f64 {
+fn snow_branch_sag_m(
+    snow_load_kg_m2: f64, branch_len_m: f64, radius_m: f64, young_gpa: f64, foliage_width_m: f64
+) -> f64 {
     let pi_val: f64 = 3.14159265358979323846;
     let load: f64 = max_f64(snow_load_kg_m2, 0.0);
     let len: f64 = max_f64(branch_len_m, 0.05);
@@ -93,7 +95,8 @@ fn stream_power_erosion(erodibility_k: f64, discharge_q: f64, slope_s: f64, m_ex
 //    as photoperiod shortens (< 11.5 hrs) and night temperatures drop toward freezing (< 9 C).
 // Matches src/worldgen/RawWeatherSim.cpp phenology0 carotenoid/anthocyanin senescence kinetics.
 fn autumn_phenology_blend(day_of_year: f64, day_length_hr: f64, temp_c: f64) -> f64 {
-    let doy_gate: f64 = smoothstep_01((day_of_year - 235.0) / 38.0) * (1.0 - smoothstep_01((day_of_year - 325.0) / 28.0));
+    let rise: f64 = smoothstep_01((day_of_year - 235.0) / 38.0);
+    let doy_gate: f64 = rise * (1.0 - smoothstep_01((day_of_year - 325.0) / 28.0));
     let photo_trigger: f64 = smoothstep_01((12.2 - day_length_hr) / 3.8);
     let chill_trigger: f64 = smoothstep_01((11.0 - temp_c) / 10.0);
     clamp_f64(doy_gate * (0.58 * photo_trigger + 0.42 * chill_trigger), 0.0, 1.0)

@@ -751,7 +751,7 @@ float4 main(In i) : SV_Target {
         const float hue = chroma > 1.0e-6f ? atan2(lab.z, lab.y) : 0.0f;
         const float skinMask = smoothstep(0.20f, 0.55f, hue) * (1.0f - smoothstep(0.95f, 1.35f, hue)) * smoothstep(0.02f, 0.09f, chroma);
         const float vibBoost = lerp(1.12f, 1.02f, skinMask) * lerp(1.0f, 0.96f, saturate(chroma * 3.2f));
-        lab.x *= (1.0f - saturate(chroma * 0.42f) * 0.20f);   // Beer-Lambert dye density: saturated hues hold richer depth
+        lab.x *= (1.0f - saturate(chroma * 0.42f) * 0.14f * (1.0f - skinMask * 0.85f));   // Beer-Lambert dye density: saturated hues hold richer depth
         lab.yz *= vibBoost;                                   // skin-protected perceptual vibrance with zero channel clipping
         c.rgb = saturate(oklabToLin(lab));
     }

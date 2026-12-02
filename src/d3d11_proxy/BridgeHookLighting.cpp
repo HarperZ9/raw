@@ -432,10 +432,10 @@ bool LightingAtWater(ID3D11DeviceContext* real, ID3D11Resource* sceneHdr, bool w
 
 void LightingOnPresent(bool worldFrame)
 {
-    if (GetAsyncKeyState(VK_F10) & 1) {
+    if ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 && (GetAsyncKeyState(VK_F10) & 1) != 0) {
         Cfg().light.mode = (Cfg().light.mode + 1) % 3;
         LightingApplyTuning();
-        Log("[Lighting] F10: mode %d", Cfg().light.mode);
+        Log("[Lighting] Ctrl+F10: mode %d", Cfg().light.mode);
     }
     HotReload_OnPresent();
     DriveWeather();

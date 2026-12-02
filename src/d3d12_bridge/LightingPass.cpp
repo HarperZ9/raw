@@ -3,6 +3,7 @@
 // shadow mask and lit HDR colour, RAW's albedo and specular targets, and the cascade atlas.
 // Original work, MIT.
 #include "LightingPass.h"
+#include "RawBldRadianceDispatch.h"
 #include "HardwareProfile.h"
 #include "../worldgen/RawWeatherSim.h"
 #include <algorithm>
@@ -34,8 +35,10 @@
 #include "dof_post_fs.h"
 #include "dof_comp_fs.h"
 #include "rawlss5_fs.h"
+#include "rawlss85_4k_fs.h"
 #ifdef RAW_HAS_SM69_DXIL
 #include "rawlss5_69_fs.h"
+#include "rawlss85_4k_69_fs.h"
 #endif
 #include "gi_at1_fs.h"
 #include "gi_at2_fs.h"
@@ -83,10 +86,10 @@ static_assert(sizeof(LightUniform) == 40 * 16 + 2 * kMaxSceneLights * 16 + kClus
 static_assert(sizeof(LightUniform) <= 65536, "one constant buffer view");
 
 constexpr uint32_t kMatch = 1, kSoft = 2, kGgx = 4, kFog = 8, kContact = 16, kAo = 32, kCascades = 64, kSurface = 128, kShadows = 256, kFogReplaces = 512, kRt = 1024, kSky = 2048, kBounce = 4096, kReflect = 8192, kBounceIn = 16384, kClouds = 32768, kRest = 65536, kDistantLod = 131072, kEnvMap = 262144, kCharLight = 524288, kUnderwater = 1048576;
-constexpr RasterBinding U = RasterBinding::Uniform, T = RasterBinding::Texture, Sm = RasterBinding::Sampler;
-constexpr RasterBinding kLightLayout[17] = {U, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, Sm};
+constexpr RasterBinding U = RasterBinding::Uniform, T = RasterBinding::Texture, Sm = RasterBinding::Sampler, St = RasterBinding::StorageRead;
+constexpr RasterBinding kLightLayout[18] = {U, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, Sm, St};
 constexpr RasterBinding kWorldSimLayout[3] = {U, T, Sm};
-constexpr RasterBinding kCloudLayout[5] = {U, T, T, T, Sm};
+constexpr RasterBinding kCloudLayout[6] = {U, T, T, T, T, Sm};
 constexpr RasterBinding kVolLayout[7] = {U, T, T, T, T, T, Sm};
 constexpr RasterBinding kFogLayout[10] = {U, T, T, T, T, T, T, T, T, Sm};
 constexpr RasterBinding kFroxelInjectLayout[8] = {U, T, T, T, T, T, T, Sm};
@@ -103,8 +106,9 @@ constexpr RasterBinding kDofFocusLayout[3] = {U, T, T};
 constexpr RasterBinding kDofCocLayout[5] = {U, T, T, T, Sm};
 constexpr RasterBinding kDofGatherLayout[3] = {U, T, Sm};
 constexpr RasterBinding kDofCompLayout[6] = {U, T, T, T, T, Sm};
-constexpr RasterBinding kRawlss5Layout[10] = {U, T, T, T, T, T, T, T, T, Sm};
+constexpr RasterBinding kRawlss5Layout[12] = {U, T, T, T, T, T, T, T, T, T, T, Sm};
 constexpr RasterBinding kGiAtrousLayout[4] = {U, T, T, T};
+constexpr RasterBinding kRawlss85Upscale4KLayout[9] = {U, T, T, T, T, T, T, T, Sm};
 
 class LightingPass final : public IBridgePass
 {
@@ -171,8 +175,8 @@ public:
             !m_froxelRaw[0].valid() || !m_froxelRaw[1].valid() || !m_froxelBlock.valid() || !m_froxelInt.valid()) return Fail("atmosphere/cloud/env/froxel LUT textures");
         for (int k = 0; k < 2; ++k) m_reflHist[k] = m_dev->createTexture({host.width, host.height, TextureFormat::RGBA16Float, RT, "rt refl history"}, m_err);
         if (!m_reflHist[0].valid() || !m_reflHist[1].valid()) return Fail("rt refl history textures");
-        for (int k = 0; k < 2; ++k) m_rawlssHist[k] = m_dev->createTexture({host.width, host.height, TextureFormat::RGBA16Float, RT, "rawlss5 history"}, m_err);
-        if (!m_rawlssHist[0].valid() || !m_rawlssHist[1].valid()) return Fail("rawlss5 history textures");
+        for (int k = 0; k < 4; ++k) m_rawlssHist[k] = m_dev->createTexture({host.width, host.height, TextureFormat::RGBA16Float, RT, "rilss8 history"}, m_err);
+        if (!m_rawlssHist[0].valid() || !m_rawlssHist[1].valid() || !m_rawlssHist[4].valid() || !m_rawlssHist[3].valid()) return Fail("rilss8 history textures");
         for (int k = 0; k < 2; ++k) m_dofFocus[k] = m_dev->createTexture({1, 1, TextureFormat::RGBA16Float, RT, "dof focus motor"}, m_err);
         m_dofCoc = m_dev->createTexture({vw, vh, TextureFormat::RGBA16Float, RT, "dof coc"}, m_err);
         m_dofBokeh = m_dev->createTexture({vw, vh, TextureFormat::RGBA16Float, RT, "dof bokeh"}, m_err);
@@ -246,13 +250,13 @@ public:
             sm.HighestShaderModel = static_cast<D3D_SHADER_MODEL>(0x69);
             if (SUCCEEDED(host.device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &sm, sizeof sm)) &&
                 static_cast<unsigned>(sm.HighestShaderModel) >= 0x69u) {
-                d.label = "rawlss7.0 sm6.9 long-vector";
+                d.label = "rilss8.0 multiframe sm6.9";
                 d.fragment = dxil(kDxil_rawlss5_69_fs, sizeof kDxil_rawlss5_69_fs);
                 d.layout = kRawlss5Layout;
                 std::string sm69Err;
                 m_rawlss5Pipe = m_dev->createRasterPipeline(d, sm69Err);
                 if (m_rawlss5Pipe.valid())
-                    host.log("[Lighting] RAWLSS 7.0 Split-Manifold native SM 6.9 DXIL 1.9 16-wide Long-Vector pipeline active");
+                    host.log("[Lighting] Multi-Frame RILSS 8.0 (4-Frame Transformer SM 6.9 DXIL 1.9 + E8 Lattice) pipeline active");
                 else
                     host.log("[Lighting] RAWLSS 7.0 SM 6.9 fallback to SM 6.6: %s", sm69Err.c_str());
             }
@@ -267,6 +271,13 @@ public:
         m_giAt1Pipe = m_dev->createRasterPipeline(d, m_err);
         d.label = "gi atrous 2"; d.fragment = dxil(kDxil_gi_at2_fs, sizeof kDxil_gi_at2_fs); d.layout = kGiAtrousLayout;
         m_giAt2Pipe = m_dev->createRasterPipeline(d, m_err);
+        m_rawlss4kOut = m_dev->createTexture({host.width * 2u, host.height * 2u, TextureFormat::RGBA16Float, RT, "rilss8.5 4k out"}, m_err);
+#ifdef RAW_HAS_SM69_DXIL
+        { d.label = "rilss8.5 4k sm6.9"; d.fragment = dxil(kDxil_rawlss85_4k_69_fs, sizeof kDxil_rawlss85_4k_69_fs); d.layout = kRawlss85Upscale4KLayout;
+          std::string e4k; m_rawlss85Upscale4kPipe = m_dev->createRasterPipeline(d, e4k);
+          if (m_rawlss85Upscale4kPipe.valid()) host.log("[Lighting] RILSS 8.5-4K (3840x2160 5-Tap Rook + E8 SM 6.9 DXIL 1.9) pipeline active"); }
+#endif
+        if (!m_rawlss85Upscale4kPipe.valid()) { d.label = "rilss8.5 4k"; d.fragment = dxil(kDxil_rawlss85_4k_fs, sizeof kDxil_rawlss85_4k_fs); d.layout = kRawlss85Upscale4KLayout; m_rawlss85Upscale4kPipe = m_dev->createRasterPipeline(d, m_err); }
         d.label = "world field pde sim"; d.fragment = dxil(kDxil_world_field_sim_fs, sizeof kDxil_world_field_sim_fs); d.layout = kWorldSimLayout;
         m_worldSimPipe = m_dev->createRasterPipeline(d, m_err);
         if (!m_worldSimPipe.valid()) return Fail("world field pde sim pipeline");
@@ -277,6 +288,7 @@ public:
                                 dxil(kDxil_ao_rt_level, sizeof kDxil_ao_rt_level), dxil(kDxil_ao_rt_trace, sizeof kDxil_ao_rt_trace),
                                 dxil(kDxil_ao_rt_resolve, sizeof kDxil_ao_rt_resolve)};
         if (!m_ao.create(*m_dev, host.width, host.height, TextureFormat::RGBA16Float, sh, m_err)) return Fail("ao_rt::Pass::create");
+        if (!m_bldNrc.Create(*m_dev, host.device, host.log, m_err)) return Fail("RawBldRadianceBridge::Create");
         host.log("[Lighting] engine RHI '%s' on the bridge's device: %ux%u, %u lights at most, %u clusters, uniform %u bytes",
                  m_dev->backendName(), host.width, host.height, kMaxSceneLights, kClusterCount, unsigned(sizeof(LightUniform)));
         return true;
@@ -316,7 +328,7 @@ public:
             Draw(*c, m_cloudNoise, m_cloudNoisePipe, tb);
             m_atmoTransBuilt = true;
         }
-        if (ok && (m_u.flags[0] & kMatch) == 0u) {
+        if (ok && (m_u.flags[0] & kMatch) == 0u && ((m_frame & 3u) == 0u || m_frame < 4u)) {
             const RasterBind sb[4] = {{m_uniform, {}, {}}, {{}, m_atmoTrans, {}}, {{}, m_atmoMs, {}}, {{}, {}, m_lin}};
             Draw(*c, m_atmoSkyView, m_atmoSkyPipe, sb);
             const RasterBind eb[6] = {{m_uniform, {}, {}}, {{}, m_atmoSkyView, {}}, {{}, m_cloudNoise, {}},
@@ -324,12 +336,22 @@ public:
             Draw(*c, m_envCube, m_envCubePipe, eb);
         }
         const TextureHandle aoVis = ao ? m_ao.history() : m_game;   // unused without the flag
+        const bool isInterior = (m_u.flags[0] & kBounceIn) != 0u;
+        const uint64_t extPhase = m_frame & 3u;
+        const bool warm4 = (m_frame < 4u);
+        const bool runCloud = warm4 || ((extPhase & 1u) == 0u);
+        const bool runVol   = warm4 || (extPhase == 1u);
+        const bool runFrox  = warm4 || (extPhase == 2u);
+        const bool runSimGi = warm4 || (extPhase == 3u);
         const bool clouds = ok && (m_u.flags[0] & kClouds);
-        const TextureHandle cloudNow = m_cloud[m_frame & 1], cloudLast = m_cloud[(m_frame + 1) & 1];
-        if (clouds) {
-            const RasterBind cb[5] = {{m_uniform, {}, {}}, {{}, cloudLast, {}}, {{}, m_atmoTrans, {}}, {{}, m_cloudNoise, {}}, {{}, {}, m_lin}};
-            Draw(*c, cloudNow, m_cloudPipe, cb);
+        if (clouds && runCloud) {
+            const TextureHandle cloudLast = m_cloud[m_cloudStep & 1u];
+            ++m_cloudStep;
+            const TextureHandle cloudDst = m_cloud[m_cloudStep & 1u];
+            const RasterBind cb[6] = {{m_uniform, {}, {}}, {{}, cloudLast, {}}, {{}, m_atmoTrans, {}}, {{}, m_cloudNoise, {}}, {{}, m_depth, {}}, {{}, {}, m_lin}};
+            Draw(*c, cloudDst, m_cloudPipe, cb);
         }
+        const TextureHandle cloudNow = m_cloud[m_cloudStep & 1u];
         const TextureHandle reflNow = m_reflHist[m_frame & 1], reflLast = m_reflHist[(m_frame + 1) & 1];
         const bool reflFilter = ok && m_rtReflect.valid() && (m_u.flags[0] & kReflect);
         if (reflFilter) {
@@ -339,35 +361,46 @@ public:
         }
         const bool giFilter = ok && m_rtBounce.valid() && (m_u.flags[0] & kBounce) && (m_u.flags[0] & kMatch) == 0u;
         if (giFilter) {
-            const RasterBind a1[4] = {{m_uniform, {}, {}}, {{}, m_rtBounce, {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
-            Draw(*c, m_giAtrous[0], m_giAt1Pipe, a1);
-            const RasterBind a2[4] = {{m_uniform, {}, {}}, {{}, m_giAtrous[0], {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
-            Draw(*c, m_giAtrous[1], m_giAt2Pipe, a2);
-            const RasterBind a4[4] = {{m_uniform, {}, {}}, {{}, m_giAtrous[1], {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
-            Draw(*c, m_giAtrous[0], m_giAt4Pipe, a4);
+            if (isInterior) {
+                const RasterBind a1[4] = {{m_uniform, {}, {}}, {{}, m_rtBounce, {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
+                Draw(*c, m_giAtrous[1], m_giAt1Pipe, a1);
+                const RasterBind a2[4] = {{m_uniform, {}, {}}, {{}, m_giAtrous[1], {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
+                Draw(*c, m_giAtrous[0], m_giAt2Pipe, a2);
+            } else if (runSimGi) {
+                const RasterBind a1[4] = {{m_uniform, {}, {}}, {{}, m_rtBounce, {}}, {{}, m_depth, {}}, {{}, m_normal, {}}};
+                Draw(*c, m_giAtrous[0], m_giAt1Pipe, a1);
+            }
         }
-        const TextureHandle simNow = m_worldSim[m_frame & 1], simPrev = m_worldSim[(m_frame + 1) & 1];
-        if (ok && (m_u.flags[0] & kMatch) == 0u) {
+        if (ok && (m_u.flags[0] & kMatch) == 0u && runSimGi) {
+            const TextureHandle simPrev = m_worldSim[m_simStep & 1u];
+            ++m_simStep;
+            const TextureHandle simDst = m_worldSim[m_simStep & 1u];
             const RasterBind ws[3] = {{m_uniform, {}, {}}, {{}, simPrev, {}}, {{}, {}, m_lin}};
-            Draw(*c, simNow, m_worldSimPipe, ws);
+            Draw(*c, simDst, m_worldSimPipe, ws);
+            m_bldNrc.RecordDispatch(*c, m_uniform);
         }
-        const RasterBind light[17] = {{m_uniform, {}, {}}, {{}, m_depth, {}}, {{}, m_normal, {}}, {{}, m_albedo, {}}, {{}, m_spec, {}},
+        const TextureHandle simNow = m_worldSim[m_simStep & 1u];
+        const RasterBind light[18] = {{m_uniform, {}, {}}, {{}, m_depth, {}}, {{}, m_normal, {}}, {{}, m_albedo, {}}, {{}, m_spec, {}},
                                      {{}, m_mask, {}}, {{}, m_atlas, {}}, {{}, aoVis, {}}, {{}, m_game, {}}, {{}, m_soft.valid() ? m_soft : m_game, {}},
                                      {{}, m_rtVis.valid() ? m_rtVis : m_game, {}}, {{}, m_rtIdx.valid() ? m_rtIdx : m_game, {}},
                                      {{}, giFilter ? m_giAtrous[0] : (m_rtBounce.valid() ? m_rtBounce : m_game), {}},
                                      {{}, reflFilter ? reflNow : (m_rtReflect.valid() ? m_rtReflect : m_game), {}},
-                                     {{}, m_envCube, {}}, {{}, simNow, {}}, {{}, {}, m_lin}};
+                                     {{}, m_envCube, {}}, {{}, simNow, {}}, {{}, {}, m_lin}, {m_bldNrc.CacheBuffer(), {}, {}}};
         Draw(*c, m_lit, m_lightPipe, light);
         c->timestamp(4);
-        const TextureHandle volNow = m_volFog[m_frame & 1], volLast = m_volFog[(m_frame + 1) & 1];
         if (ok && (m_u.flags[0] & kFog)) {
-            const RasterBind vb[7] = {{m_uniform, {}, {}}, {{}, m_depth, {}}, {{}, m_atlas, {}}, {{}, volLast, {}},
-                                      {{}, m_atmoTrans, {}}, {{}, m_atmoSkyView, {}}, {{}, {}, m_lin}};
-            Draw(*c, volNow, m_volPipe, vb);
-            // True 160x90x64 Temporally-Reprojected 3D Froxel Participating Media Grid:
-            // Inject -> 8-slice Blelloch Associative Monoid Block Scan -> Fast Prefix-Sum Integrate (4.3x fewer texture loads!).
-            if ((m_u.flags[0] & kMatch) == 0u) {
-                const TextureHandle froxNow = m_froxelRaw[m_frame & 1], froxPrev = m_froxelRaw[(m_frame + 1) & 1];
+            if (runVol) {
+                const TextureHandle volLast = m_volFog[m_volStep & 1u];
+                ++m_volStep;
+                const TextureHandle volDst = m_volFog[m_volStep & 1u];
+                const RasterBind vb[7] = {{m_uniform, {}, {}}, {{}, m_depth, {}}, {{}, m_atlas, {}}, {{}, volLast, {}},
+                                          {{}, m_atmoTrans, {}}, {{}, m_atmoSkyView, {}}, {{}, {}, m_lin}};
+                Draw(*c, volDst, m_volPipe, vb);
+            }
+            if ((m_u.flags[0] & kMatch) == 0u && runFrox) {
+                const TextureHandle froxPrev = m_froxelRaw[m_froxelStep & 1u];
+                ++m_froxelStep;
+                const TextureHandle froxNow = m_froxelRaw[m_froxelStep & 1u];
                 const TextureHandle froxGiSrc = giFilter ? m_giAtrous[0] : (m_rtBounce.valid() ? m_rtBounce : m_game);
                 const RasterBind fi[8] = {{m_uniform, {}, {}}, {{}, m_atlas, {}}, {{}, m_atmoTrans, {}}, {{}, m_atmoSkyView, {}}, {{}, froxPrev, {}}, {{}, m_depth, {}}, {{}, froxGiSrc, {}}, {{}, {}, m_lin}};
                 Draw(*c, froxNow, m_froxelInjectPipe, fi);
@@ -377,19 +410,22 @@ public:
                 Draw(*c, m_froxelInt, m_froxelIntPipe, fn);
             }
         }
+        const TextureHandle volNow = m_volFog[m_volStep & 1u];
         const RasterBind fog[10] = {{m_uniform, {}, {}}, {{}, m_lit, {}}, {{}, m_depth, {}}, {{}, m_atlas, {}}, {{}, volNow, {}}, {{}, m_atmoSkyView, {}}, {{}, cloudNow, {}}, {{}, m_froxelInt, {}}, {{}, simNow, {}}, {{}, {}, m_lin}};
         const bool isDebugView = (m_u.flags[3] != 0u);
         if (ok && (m_u.flags[0] & kMatch) == 0u) {
             if (isDebugView) {
                 // Wave 70: Pure Debug View path: skip DoF & 6-level HDR Bloom so Debug Views 1..36
                 // (normals, sun shadows, albedo, MVs, depth, NaN heatmap) land bit-exact in m_out!
-                if (m_tune.rawlss5) {
+                if (m_tune.rawlss5 && (m_u.flags[3] != 37u && m_u.flags[3] != 38u)) {
                     Draw(*c, m_aoOut, m_fogPipe, fog);
-                    const TextureHandle rPrev = m_rawlssHist[(m_frame + 1) & 1];
+                    const TextureHandle rPrev1 = m_rawlssHist[(m_frame + 3) & 3];
+                    const TextureHandle rPrev2 = m_rawlssHist[(m_frame + 2) & 3];
+                    const TextureHandle rPrev3 = m_rawlssHist[(m_frame + 1) & 3];
                     const TextureHandle giSrc = giFilter ? m_giAtrous[0] : (m_rtBounce.valid() ? m_rtBounce : m_game);
-                    const RasterBind rb[10] = {{m_uniform, {}, {}}, {{}, m_aoOut, {}}, {{}, m_depth, {}}, {{}, m_normal, {}},
-                                               {{}, frame.hasMotion ? m_motion : m_game, {}}, {{}, m_spec, {}}, {{}, rPrev, {}},
-                                               {{}, m_albedo, {}}, {{}, giSrc, {}}, {{}, {}, m_lin}};
+                    const RasterBind rb[12] = {{m_uniform, {}, {}}, {{}, m_aoOut, {}}, {{}, m_depth, {}}, {{}, m_normal, {}},
+                                               {{}, frame.hasMotion ? m_motion : m_game, {}}, {{}, m_spec, {}}, {{}, rPrev1, {}},
+                                               {{}, m_albedo, {}}, {{}, giSrc, {}}, {{}, rPrev2, {}}, {{}, rPrev3, {}}, {{}, {}, m_lin}};
                     Draw(*c, m_out, m_rawlss5Pipe, rb);
                 } else {
                     Draw(*c, m_out, m_fogPipe, fog);
@@ -416,14 +452,28 @@ public:
                 }
                 // RAWLSS 7.0 Split-Manifold Neural Ray Reconstructor (albedo demodulation + 12->16->4 SM 6.9 Long-Vector net + world-GI prior):
                 if (m_tune.rawlss5) {
-                    const TextureHandle rPrev = m_rawlssHist[(m_frame + 1) & 1];
-                    const TextureHandle rNow  = m_rawlssHist[m_frame & 1];
-                    const TextureHandle giSrc = giFilter ? m_giAtrous[0] : (m_rtBounce.valid() ? m_rtBounce : m_game);
-                    const RasterBind rb[10] = {{m_uniform, {}, {}}, {{}, bloomSrc, {}}, {{}, m_depth, {}}, {{}, m_normal, {}},
-                                               {{}, frame.hasMotion ? m_motion : m_game, {}}, {{}, m_spec, {}}, {{}, rPrev, {}},
-                                               {{}, m_albedo, {}}, {{}, giSrc, {}}, {{}, {}, m_lin}};
+                    const TextureHandle rNow   = m_rawlssHist[m_frame & 3];
+                    const TextureHandle rPrev1 = m_rawlssHist[(m_frame + 3) & 3];
+                    const TextureHandle rPrev2 = m_rawlssHist[(m_frame + 2) & 3];
+                    const TextureHandle rPrev3 = m_rawlssHist[(m_frame + 1) & 3];
+                    const TextureHandle giSrc  = giFilter ? m_giAtrous[0] : (m_rtBounce.valid() ? m_rtBounce : m_game);
+                    const RasterBind rb[12] = {{m_uniform, {}, {}}, {{}, bloomSrc, {}}, {{}, m_depth, {}}, {{}, m_normal, {}},
+                                               {{}, frame.hasMotion ? m_motion : m_game, {}}, {{}, m_spec, {}}, {{}, rPrev1, {}},
+                                               {{}, m_albedo, {}}, {{}, giSrc, {}}, {{}, rPrev2, {}}, {{}, rPrev3, {}}, {{}, {}, m_lin}};
                     Draw(*c, rNow, m_rawlss5Pipe, rb);
                     bloomSrc = rNow;
+                    if (m_tune.upscale4k && m_rawlss85Upscale4kPipe.valid() && m_rawlss4kOut.valid()) {
+                        using UpFn = int (*)();
+                        static HMODULE s_upMod = nullptr; static UpFn s_upFn = nullptr;
+                        if (!s_upMod) s_upMod = GetModuleHandleA("raw_engine.dll");
+                        if (s_upMod && !s_upFn) s_upFn = reinterpret_cast<UpFn>(GetProcAddress(s_upMod, "RAW_GetUpscale4kState"));
+                        if (!s_upFn || s_upFn() != 0) {
+                            const RasterBind rb4k[9] = {{m_uniform, {}, {}}, {{}, rNow, {}}, {{}, rPrev1, {}}, {{}, rPrev2, {}}, {{}, rPrev3, {}},
+                                                        {{}, m_depth, {}}, {{}, frame.hasMotion ? m_motion : m_game, {}}, {{}, m_albedo, {}}, {{}, {}, m_lin}};
+                            Draw(*c, m_rawlss4kOut, m_rawlss85Upscale4kPipe, rb4k);
+                            bloomSrc = m_rawlss4kOut;
+                        }
+                    }
                 }
                 const RasterBind bp[2] = {{{}, bloomSrc, {}}, {{}, {}, m_lin}};
                 Draw(*c, m_bloomDown[0], m_bloomPrePipe, bp);
@@ -577,7 +627,8 @@ private:
         if (frame.hasShadows && s.hasCascades) f |= kShadows;
         // True engine TESObjectCELL::IsInterior() ownership (eliminates exterior->interior flicker when
         // shadow-cascade draws drop during free-cam/fast turns; falls back to !kShadows only if engine_rt is absent).
-        const bool interior = s.hasEngineCell ? s.isInterior : ((f & kShadows) == 0u);
+        const bool hasActiveSun = s.hasSun && ((s.sunColour[0] + s.sunColour[1] + s.sunColour[2]) > 0.015f);
+        const bool interior = s.hasEngineCell ? s.isInterior : (!hasActiveSun && ((f & kShadows) == 0u));
         if (interior && (f & kBounce) && t.rtBounceInterior > 0.0f) f |= kBounceIn;
         const int clampedTier = std::clamp(t.hwTier, 0, 4);
         f |= (static_cast<uint32_t>(clampedTier) << 24u);
@@ -604,7 +655,7 @@ private:
         u.timeEnv[3] = s.menuPaused ? 1.0f : 0.0f;
         u.engineWorld[0] = s.waterHeight;
         u.engineWorld[1] = s.camStateId <= 16u ? float(s.camStateId) : -1.0f;
-        u.engineWorld[2] = s.hasEngineCell ? 1.0f : 0.0f;
+        u.engineWorld[2] = (s.hasEngineCell || !interior) ? 1.0f : 0.0f;
         u.engineWorld[3] = float(std::clamp(t.cameraMode, 0, 5));
         static const float kSensorMm[4] = { 24.0f, 36.0f, 44.0f, 70.0f };
         u.camOptics[0][0] = kSensorMm[std::clamp(t.dofSensor, 0, 3)];
@@ -698,12 +749,13 @@ private:
         const float synFront = hasSynTel ? std::clamp((1015.0f - synTel.synopticHpa) / 36.0f, 0.0f, 1.0f) : 0.0f;
         const float stormFront = hasSynTel ? std::clamp(std::clamp((0.35f - baroWave) * 0.85f, 0.0f, 1.0f) * 0.45f + synFront * 0.55f, 0.0f, 1.0f)
                                            : std::clamp((0.35f - baroWave) * 0.85f, 0.0f, 1.0f);
-        const float altCold = std::clamp((s.posAdjust[2] - 1800.0f) / 3800.0f, 0.0f, 1.0f);
-        // Respect Skyrim's actual weather state for rain & snow (never conjure phantom rain/rainbows on dry sunny Whiterun days!):
-        // When Skyrim IS stormy (weatherCloud > 0.72), blend live synoptic rain/snow/lightning smoothly with TESWeather.
+        const bool isNorthernSnowRegion = (s.posAdjust[1] > 58000.0f && s.posAdjust[0] > -25000.0f) ||
+                                          (s.posAdjust[0] > 72000.0f && s.posAdjust[1] >= 5000.0f);
+        const bool isTemperateHold = !isNorthernSnowRegion && (s.posAdjust[2] < 5200.0f);
+        const float altCold = isTemperateHold ? 0.0f : std::clamp((s.posAdjust[2] - 1800.0f) / 3800.0f, 0.0f, 1.0f);
         const float skyStorm = (!interior && t.weatherCloud > 0.78f) ? std::clamp((t.weatherCloud - 0.78f) * 3.0f, 0.0f, 1.0f) : 0.0f;
         const float synRainM = (hasSynTel && !interior && t.weatherCloud > 0.72f) ? (synTel.synopticRain * 0.45f) : 0.0f;
-        const float synSnowM = (hasSynTel && !interior && t.weatherCloud > 0.72f) ? (synTel.synopticSnow * 0.45f) : 0.0f;
+        const float synSnowM = (hasSynTel && !interior && !isTemperateHold && t.weatherCloud > 0.72f) ? (synTel.synopticSnow * 0.45f) : 0.0f;
         const float effRain  = std::clamp(std::fmax(t.rain, std::fmax(skyStorm * (1.0f - altCold) * 0.65f, synRainM)), 0.0f, 1.0f);
         const float effSnow  = std::clamp(std::fmax(t.snow, std::fmax(skyStorm * altCold * 0.65f, synSnowM)), 0.0f, 1.0f);
         const float effWet   = std::fmax(t.wetness, std::clamp(effRain * 1.15f, 0.0f, 1.0f));
@@ -864,7 +916,7 @@ private:
             m_weatherSim.Step(float(frameDt), curTimeScale, gameDays, {s.posAdjust[0], s.posAdjust[1], s.posAdjust[2]});
 
             const auto& wg = m_weatherSim.GetGpuUniforms();
-            u.seasonThermal0[0] = wg.seasonThermal0.x;
+            u.seasonThermal0[0] = (isTemperateHold && t.snow < 0.08f && t.season != 4) ? 0.0f : wg.seasonThermal0.x;
             u.seasonThermal0[1] = wg.seasonThermal0.y;
             u.seasonThermal0[2] = wg.seasonThermal0.z;
             u.seasonThermal0[3] = wg.seasonThermal0.w;
@@ -913,7 +965,7 @@ private:
                     cands[nCand++] = {i, dist2 + age * 25000.0f};
                 }
                 std::sort(cands, cands + nCand, [](const Cand& a, const Cand& b) { return a.score < b.score; });
-                const uint32_t nPack = std::min(nCand, 16u);
+                const uint32_t nPack = std::min(nCand, 10u);
                 for (uint32_t k = 0; k < nPack; ++k) {
                     const float* d = &rawBuf[cands[k].idx * 8u];
                     u.impactDecalPosR[k][0] = d[0];
@@ -928,6 +980,30 @@ private:
             }
         }
 
+        {
+            using SlotFn = int (*)(float*);
+            static HMODULE s_v70Mod = nullptr;
+            static SlotFn s_trailFn = nullptr, s_parryFn = nullptr, s_hudFn = nullptr;
+            if (!s_v70Mod) s_v70Mod = GetModuleHandleA("raw_engine.dll");
+            if (s_v70Mod && !s_trailFn) s_trailFn = reinterpret_cast<SlotFn>(GetProcAddress(s_v70Mod, "RAW_GetWeaponTrailSlots"));
+            if (s_v70Mod && !s_parryFn) s_parryFn = reinterpret_cast<SlotFn>(GetProcAddress(s_v70Mod, "RAW_GetParrySparkState"));
+            if (s_v70Mod && !s_hudFn)   s_hudFn   = reinterpret_cast<SlotFn>(GetProcAddress(s_v70Mod, "RAW_GetLockOnHudState"));
+            float trl32[32]{}, spk8[8]{}, hud8[8]{};
+            if (s_trailFn && s_trailFn(trl32) != 0) {
+                for (int k = 0; k < 4; ++k) {
+                    for (int c = 0; c < 4; ++c) {
+                        u.impactDecalPosR[10 + k][c] = trl32[k * 8 + c];
+                        u.impactDecalMeta[10 + k][c] = trl32[k * 8 + 4 + c];
+                    }
+                }
+            }
+            if (s_parryFn && s_parryFn(spk8) != 0) {
+                for (int c = 0; c < 4; ++c) { u.impactDecalPosR[14][c] = spk8[c]; u.impactDecalMeta[14][c] = spk8[4 + c]; }
+            }
+            if (s_hudFn && s_hudFn(hud8) != 0) {
+                for (int c = 0; c < 4; ++c) { u.impactDecalPosR[15][c] = hud8[c]; u.impactDecalMeta[15][c] = hud8[4 + c]; }
+            }
+        }
         for (uint32_t i = 0; i < s.lightCount; ++i) {
             const SceneLight& l = s.lights[i];
             for (int k = 0; k < 3; ++k) { u.lightPosR[i][k] = l.position[k]; u.lightColS[i][k] = l.colour[k]; }
@@ -963,13 +1039,14 @@ private:
     std::unique_ptr<Device> m_dev;
     std::string m_err;
     ao_rt::Pass m_ao;
+    RawBldRadianceBridge m_bldNrc;
     TextureHandle m_rtBounce, m_rtReflect;
     TextureHandle m_rtVis, m_rtIdx, m_soft, m_game, m_depth, m_normal, m_albedo, m_spec, m_mask, m_atlas, m_out, m_motion, m_lit, m_aoOut;
     BufferHandle m_uniform;
     RasterPipelineHandle m_lightPipe, m_fogPipe, m_cloudPipe, m_volPipe;
     RasterPipelineHandle m_bloomPrePipe, m_bloomDownPipe, m_bloomUpPipe, m_bloomCompPipe;
-    RasterPipelineHandle m_atmoTransPipe, m_atmoMsPipe, m_atmoSkyPipe, m_cloudNoisePipe, m_envCubePipe, m_froxelInjectPipe, m_froxelBlockPipe, m_froxelIntPipe, m_reflFilterPipe, m_dofFocusPipe, m_dofCocPipe, m_dofGatherPipe, m_dofPostPipe, m_dofCompPipe, m_rawlss5Pipe, m_giAt1Pipe, m_giAt2Pipe, m_giAt4Pipe, m_worldSimPipe;
-    TextureHandle m_cloud[2], m_volFog[2], m_bloomDown[6], m_bloomUp[5], m_atmoTrans, m_atmoMs, m_atmoSkyView, m_cloudNoise, m_envCube, m_froxelRaw[2], m_froxelBlock, m_froxelInt, m_reflHist[2], m_rawlssHist[2], m_dofFocus[2], m_dofCoc, m_dofBokeh, m_giAtrous[2], m_worldSim[2];
+    RasterPipelineHandle m_atmoTransPipe, m_atmoMsPipe, m_atmoSkyPipe, m_cloudNoisePipe, m_envCubePipe, m_froxelInjectPipe, m_froxelBlockPipe, m_froxelIntPipe, m_reflFilterPipe, m_dofFocusPipe, m_dofCocPipe, m_dofGatherPipe, m_dofPostPipe, m_dofCompPipe, m_rawlss5Pipe, m_giAt1Pipe, m_giAt2Pipe, m_giAt4Pipe, m_worldSimPipe, m_rawlss85Upscale4kPipe;
+    TextureHandle m_cloud[2], m_volFog[2], m_bloomDown[6], m_bloomUp[5], m_atmoTrans, m_atmoMs, m_atmoSkyView, m_cloudNoise, m_envCube, m_froxelRaw[2], m_froxelBlock, m_froxelInt, m_reflHist[2], m_rawlssHist[4], m_dofFocus[2], m_dofCoc, m_dofBokeh, m_giAtrous[2], m_worldSim[2], m_rawlss4kOut;
     bool m_atmoTransBuilt = false;
     SamplerHandle m_lin;
     float m_prevWorldToClip[16] = {};
@@ -981,7 +1058,7 @@ private:
     bool m_hasLastFoot = false;
     LightUniform m_u{};
     LightingTuning m_tune;
-    uint64_t m_frame = 0, m_submissions = 0, m_pendingSubmission = 0;
+    uint64_t m_frame = 0, m_submissions = 0, m_pendingSubmission = 0, m_cloudStep = 0, m_simStep = 0, m_volStep = 0, m_froxelStep = 0;
     double m_simTimeSec = 0.0;
     uint64_t m_lastClockMs = 0;
     raw::worldgen::RawWeatherSim m_weatherSim;

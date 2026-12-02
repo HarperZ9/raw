@@ -80,7 +80,9 @@ fn solar_cos_zenith(game_hour: f64, latitude_deg: f64, declination_rad: f64) -> 
 //    Positive snow_fall_m_per_hr accumulates when temp_c <= 1.0 C;
 //    positive temperature + absorbed solar/fire heat melts snowpack via latent fusion enthalpy.
 // Matches src/worldgen/RawWeatherSim.cpp snowpack thermal ODE.
-fn snowpack_step_m(depth_m: f64, temp_c: f64, snow_fall_m_per_hr: f64, q_solar_wm2: f64, albedo: f64, dt_hours: f64) -> f64 {
+fn snowpack_step_m(
+    depth_m: f64, temp_c: f64, snow_fall_m_per_hr: f64, q_solar_wm2: f64, albedo: f64, dt_hours: f64
+) -> f64 {
     let d0: f64 = max_f64(depth_m, 0.0);
     let dt: f64 = max_f64(dt_hours, 0.0);
     let alb: f64 = clamp_f64(albedo, 0.45, 0.92);

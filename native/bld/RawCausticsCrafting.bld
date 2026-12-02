@@ -1,4 +1,4 @@
-// RawCausticsCrafting.bld: RAW Engine Deterministic Water Caustics Optics & Crafting/Spellcraft Kernels in BuildLang 1.4.0.
+// RawCausticsCrafting.bld: RAW Deterministic Water Caustics Optics & Crafting Kernels (BuildLang 2.0).
 // Counterparts to RawWaterCausticsSim.hlsl, RtWater.hlsl, rt_crafting_inventory_gmst.cpp, and rt_spellcraft_gmst.cpp:
 //   1. snell_refract_cos      - Snell's Law water-air refraction transmitted cosine (0 on TIR)
 //   2. water_spectral_trans   - Underwater Beer-Lambert RGB spectral transmittance with turbidity

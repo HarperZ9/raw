@@ -1,5 +1,5 @@
 """The game side of the RAW test harness: the install's safety (ENB backup, settings files),
-deploying the proxy, launching through SKSE, input to the game window, and reading the proxy's
+deploying the proxy, launching SkyrimSE.exe directly into the Zero-SKSE RAW DX12 runtime, input to the game window, and reading the proxy's
 heartbeat. run.py drives a test script with it.
 
 Every path comes from the command line or the environment (RAW_GAME_DIR, RAW_ENB_BACKUP,
@@ -122,6 +122,17 @@ u32 = ctypes.windll.user32
 def running() -> bool:
     out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq SkyrimSE.exe"], capture_output=True, text=True).stdout
     return "SkyrimSE.exe" in out
+
+
+
+
+def launch(game: Path) -> int:
+    """Zero-SKSE sovereign launch: boots SkyrimSE.exe directly under RAW d3d11.dll + ModuleHost."""
+    for name in ("raw_harness_status.txt", "raw_harness_done.txt", "raw_engine_done.txt"):
+        (game / name).unlink(missing_ok=True)
+    exe = game / "SkyrimSE.exe"
+    proc = subprocess.Popen([str(exe)], cwd=str(game))
+    return proc.pid
 
 
 def window() -> int:

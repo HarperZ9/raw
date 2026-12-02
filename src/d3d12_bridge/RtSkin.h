@@ -10,6 +10,7 @@
 // slots, so a slot's pool and BLAS memory are reused only after the GPU is done with them.
 // Original work, MIT.
 #include "D3D12Bridge.h"
+#include "RtSkinRefit.h"
 #include <wrl/client.h>
 #include <string>
 #include <vector>
@@ -79,6 +80,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pso;
     std::vector<Job> m_jobs;
     std::vector<float> m_boneData;
+    RtSkinRefitEngine m_refit{};
 };
 
 } // namespace raw::bridge

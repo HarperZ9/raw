@@ -19,6 +19,8 @@ Texture2D<float4> Layer     : register(t4);
 Texture2D<float4> HistPrev  : register(t5);
 Texture2D<float4> AlbedoTex : register(t6);
 Texture2D<float4> GiBounce  : register(t7);
+Texture2D<float4> HistPrev2 : register(t8);
+Texture2D<float4> HistPrev3 : register(t9);
 SamplerState      Lin       : register(s0);
 
 static const float3 kLumaW = float3(0.2126f, 0.7152f, 0.0722f);
@@ -376,7 +378,14 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
     const float cavityScale = 1.0f + clamp(cavNeg * 0.16f, -0.16f, 0.0f) * classGain * edgeGate * cavSilGuard * distFade;
     const float bevelLift = clamp(bevPos * 0.13f, 0.0f, 0.14f) * (0.45f + 0.55f * fresnel) * classGain * edgeGate * distFade * hlGuard;
     // Clamp negative unsharp-mask undershoot along high-contrast pine needle & stone silhouette rims (zero dark halo ringing!):
-    const float3 rawDetailDelta = (curRgb - rgbBlur) * (saturate(mlpOut.x * 0.5f + 0.5f) * 0.32f * classGain * edgeGate * distFade * hlGuard);
+    const float2 subPxPhase7 = abs(frac(pW.xy * 0.125f) - 0.5f) * 2.0f;
+    const float4 attn7 = rawEvalSubpixelAttention8x16x4(
+        float4(subPxPhase7.x, subPxPhase7.y, 1.0f - edgeGate, saturate(mvDivPx * 0.65f)),
+        float4(saturate(lumStd3 / max(lumMean3 + 0.08f, 0.08f)), quadGeoSplit, (isFoliage || isHair) ? 1.0f : 0.0f, saturate((speedPx - 0.65f) * 0.18f))
+    );
+    const float sharpBoost7 = 1.0f + 0.45f * attn7.x;
+    const float foliageLift7 = 0.52f * max(attn7.w, 0.0f) * ((isFoliage || isHair) ? 1.0f : 0.0f);
+    const float3 rawDetailDelta = (curRgb - rgbBlur) * (saturate(mlpOut.x * 0.5f + 0.5f) * (0.36f * sharpBoost7 + foliageLift7) * classGain * edgeGate * distFade * hlGuard);
     const float negRingCap = (isFoliage ? 0.04f : 0.10f) * smoothstep(0.70f, 0.98f, edgeGate) * darkShadowGuard;
     const float3 detailDelta = max(rawDetailDelta, -curRgb * negRingCap);
     const float3 sheenAdd = curRgb * ((max(mlpOut.y, 0.0f) * fresnel * (isMetal ? 0.10f : (isSkin ? 0.02f : 0.055f)) + bevelLift) * distFade * hlGuard);
@@ -483,8 +492,37 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
         const RawSplitTemporalGuard splitW78 = rawEvalSplitTemporalGuard(
             estRoughW78, specLobeW78, speedPx, mvDivPx, disocc, baseGammaDiff, diffAlphaIn);
         const float gammaClip  = splitW78.gammaEff;
-        const float3 clippedY  = clipYCoCgEllipse(min(silMinY, curY), max(silMaxY, curY), silMeanY, stdDev, gammaClip, prevY);
-        const float alpha = splitW78.alphaEff;
+        const float3 clipped1Y = clipYCoCgEllipse(min(silMinY, curY), max(silMaxY, curY), silMeanY, stdDev, gammaClip, prevY);
+        const float2 stepUv8   = mvSafe + gustMvComp;
+        const float2 puv2      = uv + stepUv8 * 2.0f;
+        const float2 puv3      = uv + stepUv8 * 3.0f;
+        const bool ok2 = (camPosW.w > 0.05f) && all(puv2 > 0.004f) && all(puv2 < 0.996f);
+        const bool ok3 = (camPosW.w > 0.08f) && all(puv3 > 0.004f) && all(puv3 < 0.996f);
+        const float3 prev2Y = ok2 ? rgbToYCoCg(tonemapKaris(HistPrev2.SampleLevel(Lin, puv2, 0.0f).rgb)) : curY;
+        const float3 prev3Y = ok3 ? rgbToYCoCg(tonemapKaris(HistPrev3.SampleLevel(Lin, puv3, 0.0f).rgb)) : curY;
+        const float3 clipped2Y = ok2 ? clipYCoCgEllipse(min(silMinY, curY), max(silMaxY, curY), silMeanY, stdDev, gammaClip * 0.92f, prev2Y) : clipped1Y;
+        const float3 clipped3Y = ok3 ? clipYCoCgEllipse(min(silMinY, curY), max(silMaxY, curY), silMeanY, stdDev, gammaClip * 0.85f, prev3Y) : clipped1Y;
+        const float d1L = abs(prevY.x  - curY.x) / max(curY.x + 0.05f, 0.05f);
+        const float d2L = abs(prev2Y.x - curY.x) / max(curY.x + 0.05f, 0.05f);
+        const float d3L = abs(prev3Y.x - curY.x) / max(curY.x + 0.05f, 0.05f);
+        float4 qm0, qm1;
+        rawQuantizeE8(
+            float4(saturate(d1L), saturate(d2L), saturate(d3L), saturate(chrDelta)),
+            float4(saturate(stdDev.x * 4.0f), speedRamp, mvDivDisocc, disocc),
+            16.0f, qm0, qm1
+        );
+        const float4 mfAttn = rawEvalRilss8MultiFrameAttn12x16x4(
+            lerp(float4(saturate(d1L), saturate(d2L), saturate(d3L), saturate(chrDelta)), qm0, 0.35f),
+            lerp(float4(saturate(stdDev.x * 4.0f), speedRamp, mvDivDisocc, disocc), qm1, 0.35f),
+            float4(edgeGate, (isFoliage || isHair) ? 1.0f : 0.0f, saturate(giLum), saturate(curLum))
+        );
+        const float multiGate = (1.0f - saturate(max(disocc, reactiveFinal) * 1.15f));
+        const float w1Raw = 0.58f + 0.28f * (mfAttn.x * 0.5f + 0.5f);
+        const float w2Raw = ok2 ? ((0.22f + 0.20f * (mfAttn.y * 0.5f + 0.5f)) * multiGate) : 0.0f;
+        const float w3Raw = ok3 ? ((0.10f + 0.14f * (mfAttn.z * 0.5f + 0.5f)) * multiGate) : 0.0f;
+        const float invWSum = rcp(max(w1Raw + w2Raw + w3Raw, 1.0e-4f));
+        const float3 clippedY = (clipped1Y * w1Raw + clipped2Y * w2Raw + clipped3Y * w3Raw) * invWSum;
+        const float alpha = clamp(splitW78.alphaEff * lerp(0.84f, 1.06f, 1.0f - mfAttn.w * multiGate), 0.06f, 0.98f);
         const float3 blendedY = lerp(clippedY, curYStable, alpha);
         // Wave 73: Deja-inspired null-space 10-step chromatic/luminance anti-drift guard.
         // Clamps blended YCoCg chroma within the [cur, clipped] saturation envelope (zero bloom-bleed)

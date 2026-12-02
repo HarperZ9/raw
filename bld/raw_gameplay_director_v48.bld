@@ -1,0 +1,57 @@
+// raw_gameplay_director_v48.bld: BuildLang 2.0.0 Sovereign v4.8 Apex-Play Director
+// Temporal Pass Cadence Scheduler, Exterior Frame-Budget Governor, and 3P Stride/Combat Sequencer.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn schedule_pass_mask_v48(frame_idx: i64, is_interior: i64, rawlss_on: i64) -> i64 {
+    // Bit 0: cloud raymarch, Bit 1: world pde + nrc, Bit 2: gi atrous pass 1,
+    // Bit 3: gi atrous pass 2, Bit 4: half-res vol march, Bit 5: 160x90x64 froxel grid, Bit 6: rawlss5
+    let warmup: i64 = if frame_idx < 2 { 1 } else { 0 };
+    let even: i64 = if (frame_idx & 1) == 0 { 1 } else { 0 };
+    let odd: i64 = 1 - even;
+    let b_cloud: i64 = if warmup != 0 || even != 0 { 1 } else { 0 };
+    let b_sim: i64 = if warmup != 0 || odd != 0 { 2 } else { 0 };
+    let b_gi1: i64 = 4;
+    let b_gi2: i64 = if is_interior != 0 { 8 } else { 0 };
+    let b_vol: i64 = if warmup != 0 || even != 0 { 16 } else { 0 };
+    let b_frox: i64 = if warmup != 0 || odd != 0 { 32 } else { 0 };
+    let b_rlss: i64 = if rawlss_on != 0 { 64 } else { 0 };
+    return b_cloud + b_sim + b_gi1 + b_gi2 + b_vol + b_frox + b_rlss;
+}
+
+fn compute_action_fwd_step_q16(speed_u_s: i64, dt_usec: i64, combat_coil_q16: i64) -> i64 {
+    let v_clamped: i64 = clamp_q16(speed_u_s, 0, 520);
+    let dt_clamped: i64 = clamp_q16(dt_usec, 1000, 50000);
+    let base_step_q16: i64 = (v_clamped * dt_clamped * 65536) / 1000000;
+    let coil_scale_q16: i64 = 65536 - clamp_q16(combat_coil_q16 / 4, 0, 16384);
+    return (base_step_q16 * coil_scale_q16) / 65536;
+}
+
+fn eval_shadow_cascade_budget(atlas_px: i64, grass_min_sz: i64, large_ref_grid: i64) -> i64 {
+    let a_safe: i64 = clamp_q16(atlas_px, 1024, 4096);
+    let g_safe: i64 = clamp_q16(grass_min_sz, 20, 60);
+    let l_safe: i64 = clamp_q16(large_ref_grid, 5, 11);
+    let atlas_cost: i64 = (a_safe * a_safe) / 4096;
+    let grass_cost: i64 = (1000000 / (g_safe * g_safe));
+    let grid_cost: i64 = l_safe * l_safe * 12;
+    return atlas_cost + grass_cost + grid_cost;
+}
+
+fn main() -> i32 ~ Console {
+    let m_ext_even: i64 = schedule_pass_mask_v48(4, 0, 1);
+    let m_ext_odd: i64 = schedule_pass_mask_v48(5, 0, 1);
+    let m_int_even: i64 = schedule_pass_mask_v48(4, 1, 1);
+    let step_sprint: i64 = compute_action_fwd_step_q16(390, 16667, 8192);
+    let cost_v47: i64 = eval_shadow_cascade_budget(4096, 24, 11);
+    let cost_v48: i64 = eval_shadow_cascade_budget(2048, 38, 7);
+    if m_ext_even != (1 + 4 + 16 + 64) { return 1; }
+    if m_ext_odd != (2 + 4 + 32 + 64) { return 2; }
+    if (m_int_even & 8) == 0 { return 3; }
+    if step_sprint <= 0 || cost_v48 >= cost_v47 { return 4; }
+    println("RAW_APEX_V48_DIRECTOR_PASS even={} odd={} int={} step={} c47={} c48={}", m_ext_even, m_ext_odd, m_int_even, step_sprint, cost_v47, cost_v48);
+    return 0;
+}

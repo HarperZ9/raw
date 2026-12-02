@@ -73,7 +73,11 @@ enum class HumanoidBoneRole : uint8_t {
     LeftFoot   = 9,
     RightThigh = 10,
     RightCalf  = 11,
-    RightFoot  = 12,
+    RightFoot     = 12,
+    LeftUpperArm  = 13,
+    LeftForearm   = 14,
+    RightUpperArm = 15,
+    RightForearm  = 16,
 };
 
 struct ActorIkMotionState {

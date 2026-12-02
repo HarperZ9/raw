@@ -300,8 +300,8 @@ if(RAW_ENGINE_DIR)
     endif()
     # Optional next-gen DXC (1.9+ / SM 6.9 & SM 6.10): prefer official Microsoft DXC 1.9+ with retail-signed dxil.dll
     # before Vulkan SDK DXC, so emitted SM 6.9 DXIL 1.9 binaries execute live on retail D3D12 hardware without Dev Mode.
-    file(GLOB _RAW_MS_DXC19_DIRS "H:/dxc-1.9*/bin/x64")
-    file(GLOB _RAW_MS_DXC110_DIRS "H:/dxc-1.10*/bin/x64")
+    file(GLOB _RAW_MS_DXC19_DIRS "H:/dxc-1.9*/bin/x64" "H:/sources/catalogued/sdk-and-graphics/dxc-1.9*/bin/x64")
+    file(GLOB _RAW_MS_DXC110_DIRS "H:/dxc-1.10*/bin/x64" "H:/sources/catalogued/sdk-and-graphics/dxc-1.10*/bin/x64")
     file(GLOB _RAW_VK_DXC_DIRS "C:/VulkanSDK/*/Bin")
     find_program(RAW_DXC_NEXT dxc
         HINTS ${_RAW_MS_DXC19_DIRS} "$ENV{VULKAN_SDK}/Bin" ${_RAW_VK_DXC_DIRS}
@@ -483,17 +483,19 @@ if(RAW_ENGINE_DIR)
     set(RAW_REFL_FILT_HLSL ${RAW_SHARE_HLSL}/RtReflFilter.hlsl)
     set(RAW_DOF_HLSL ${RAW_SHARE_HLSL}/DofPass.hlsl)
     set(RAW_RAWLSS5_HLSL ${RAW_SHARE_HLSL}/Rawlss5Pass.hlsl)
+    set(RAW_RAWLSS85_4K_HLSL ${RAW_SHARE_HLSL}/Rawlss85Upscale4KPass.hlsl)
     set(RAW_GI_ATROUS_HLSL ${RAW_SHARE_HLSL}/GiAtrousPass.hlsl)
     set(RAW_CLOUD_NOISE_HLSL ${RAW_SHARE_HLSL}/CloudNoiseLut.hlsl)
     set(RAW_ENV_CUBE_HLSL ${RAW_SHARE_HLSL}/EnvCubePass.hlsl)
     set(RAW_FROXEL_HLSL ${RAW_SHARE_HLSL}/FroxelPass.hlsl)
     set(RAW_WORLDSIM_HLSL ${RAW_SHARE_HLSL}/WorldFieldSim.hlsl)
-    set(RAW_LIGHT_HEADERS ${RAW_ENGINE_GEN}/light_vs.h ${RAW_ENGINE_GEN}/light_fs.h ${RAW_ENGINE_GEN}/light_fog_fs.h
+    set(RAW_BLD_NRC_HLSL ${RAW_SHARE_HLSL}/RawBldNeuralRadianceMlpCs.hlsl)
+    set(RAW_LIGHT_HEADERS ${RAW_ENGINE_GEN}/bld_nrc_cs.h ${RAW_ENGINE_GEN}/light_vs.h ${RAW_ENGINE_GEN}/light_fs.h ${RAW_ENGINE_GEN}/light_fog_fs.h
         ${RAW_ENGINE_GEN}/clouds_fs.h ${RAW_ENGINE_GEN}/volumetric_fs.h
         ${RAW_ENGINE_GEN}/bloom_pre_fs.h ${RAW_ENGINE_GEN}/bloom_down_fs.h ${RAW_ENGINE_GEN}/bloom_up_fs.h ${RAW_ENGINE_GEN}/bloom_comp_fs.h
         ${RAW_ENGINE_GEN}/atmo_trans_fs.h ${RAW_ENGINE_GEN}/atmo_ms_fs.h ${RAW_ENGINE_GEN}/atmo_sky_fs.h ${RAW_ENGINE_GEN}/rt_refl_filter_fs.h
         ${RAW_ENGINE_GEN}/dof_focus_fs.h ${RAW_ENGINE_GEN}/dof_coc_fs.h ${RAW_ENGINE_GEN}/dof_gather_fs.h ${RAW_ENGINE_GEN}/dof_post_fs.h ${RAW_ENGINE_GEN}/dof_comp_fs.h
-        ${RAW_ENGINE_GEN}/rawlss5_fs.h
+        ${RAW_ENGINE_GEN}/rawlss5_fs.h ${RAW_ENGINE_GEN}/rawlss85_4k_fs.h
         ${RAW_ENGINE_GEN}/gi_at1_fs.h ${RAW_ENGINE_GEN}/gi_at2_fs.h ${RAW_ENGINE_GEN}/gi_at4_fs.h ${RAW_ENGINE_GEN}/cloud_noise_fs.h ${RAW_ENGINE_GEN}/env_cube_fs.h
         ${RAW_ENGINE_GEN}/froxel_inject_fs.h ${RAW_ENGINE_GEN}/froxel_block_fs.h ${RAW_ENGINE_GEN}/froxel_int_fs.h ${RAW_ENGINE_GEN}/world_field_sim_fs.h)
     add_custom_command(
@@ -518,6 +520,7 @@ if(RAW_ENGINE_DIR)
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E dof_post ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/dof_post_fs.h -Vn kDxil_dof_post_fs ${RAW_DOF_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E dof_comp ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/dof_comp_fs.h -Vn kDxil_dof_comp_fs ${RAW_DOF_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E rawlss5_fs ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/rawlss5_fs.h -Vn kDxil_rawlss5_fs ${RAW_RAWLSS5_HLSL}
+        COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E rawlss85_4k_fs ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/rawlss85_4k_fs.h -Vn kDxil_rawlss85_4k_fs ${RAW_RAWLSS85_4K_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E step1 ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/gi_at1_fs.h -Vn kDxil_gi_at1_fs ${RAW_GI_ATROUS_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E step2 ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/gi_at2_fs.h -Vn kDxil_gi_at2_fs ${RAW_GI_ATROUS_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E step4 ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/gi_at4_fs.h -Vn kDxil_gi_at4_fs ${RAW_GI_ATROUS_HLSL}
@@ -527,22 +530,36 @@ if(RAW_ENGINE_DIR)
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E froxel_block_scan -DFROXEL_BLOCK=1 ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/froxel_block_fs.h -Vn kDxil_froxel_block_fs ${RAW_FROXEL_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E froxel_integrate -DFROXEL_INT=1 ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/froxel_int_fs.h -Vn kDxil_froxel_int_fs ${RAW_FROXEL_HLSL}
         COMMAND ${RAW_DXC} -T ps_${RAW_SHADER_MODEL} -E fs ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/world_field_sim_fs.h -Vn kDxil_world_field_sim_fs ${RAW_WORLDSIM_HLSL}
-        DEPENDS ${RAW_LIGHT_HLSL} ${RAW_LIGHTFOG_HLSL} ${RAW_CLOUDS_HLSL} ${RAW_VOLUMETRIC_HLSL} ${RAW_BLOOM_HLSL} ${RAW_ATMO_HLSL} ${RAW_REFL_FILT_HLSL} ${RAW_DOF_HLSL} ${RAW_RAWLSS5_HLSL} ${RAW_GI_ATROUS_HLSL} ${RAW_CLOUD_NOISE_HLSL} ${RAW_ENV_CUBE_HLSL} ${RAW_FROXEL_HLSL} ${RAW_WORLDSIM_HLSL} ${RAW_SHARE_HLSL}/LightingCommon.hlsli ${RAW_SHARE_HLSL}/Weather.hlsli
+        COMMAND ${RAW_DXC} -T cs_${RAW_SHADER_MODEL} -E cs_bld_radiance_cache ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/bld_nrc_cs.h -Vn kDxil_bld_nrc_cs ${RAW_BLD_NRC_HLSL}
+        DEPENDS ${RAW_BLD_NRC_HLSL} ${RAW_SHARE_HLSL}/RawBldNeuralRadianceCache.hlsli ${RAW_SHARE_HLSL}/RawTotalMaterialOverhaul.hlsli ${RAW_SHARE_HLSL}/RawHierarchicalCullLod.hlsli ${RAW_SHARE_HLSL}/RawHoldDungeonBiomeOptics.hlsli ${RAW_LIGHT_HLSL} ${RAW_LIGHTFOG_HLSL} ${RAW_CLOUDS_HLSL} ${RAW_VOLUMETRIC_HLSL} ${RAW_BLOOM_HLSL} ${RAW_ATMO_HLSL} ${RAW_REFL_FILT_HLSL} ${RAW_DOF_HLSL} ${RAW_RAWLSS5_HLSL} ${RAW_GI_ATROUS_HLSL} ${RAW_CLOUD_NOISE_HLSL} ${RAW_ENV_CUBE_HLSL} ${RAW_FROXEL_HLSL} ${RAW_WORLDSIM_HLSL} ${RAW_SHARE_HLSL}/LightingCommon.hlsli ${RAW_SHARE_HLSL}/Weather.hlsli
                 ${RAW_SHARE_HLSL}/CloudCommon.hlsli ${RAW_SHARE_HLSL}/DistantLod.hlsli ${RAW_SHARE_HLSL}/ElderOptics.hlsli ${RAW_SHARE_HLSL}/StrataBRDF.hlsli ${RAW_SHARE_HLSL}/SpectralTransport.hlsli ${RAW_SHARE_HLSL}/RawTensorMath.hlsli ${RAW_SHARE_HLSL}/RawProceduralNoise.hlsli ${RAW_SHARE_HLSL}/RawMaterials3D.hlsli ${RAW_SHARE_HLSL}/RawDecals3D.hlsli ${RAW_SHARE_HLSL}/RawSpells3D.hlsli
                 ${RAW_SHARE_HLSL}/RawWeatherAtmo.hlsli ${RAW_SHARE_HLSL}/RawCosmosSky.hlsli ${RAW_SHARE_HLSL}/RawSeasonsThermals.hlsli ${RAW_SHARE_HLSL}/RawWeathering.hlsli
         COMMENT "dxc: SM${RAW_SHADER_MODEL} lighting, cloud, volumetric, bloom, atmosphere, refl denoiser, 3-pass DoF & 3-pass A-Trous GI -> DXIL headers"
         VERBATIM)
-    target_sources(raw_d3d12_bridge PRIVATE src/d3d12_bridge/LightingPass.cpp ${RAW_LIGHT_HEADERS})
+    target_sources(raw_d3d12_bridge PRIVATE src/d3d12_bridge/LightingPass.cpp src/d3d12_bridge/RawBldRadianceDispatch.cpp ${RAW_LIGHT_HEADERS})
     if(RAW_HAS_SM69_DXIL)
         add_custom_command(
-            OUTPUT ${RAW_ENGINE_GEN}/rawlss5_69_fs.h
+            OUTPUT ${RAW_ENGINE_GEN}/rawlss5_69_fs.h ${RAW_ENGINE_GEN}/rawlss85_4k_69_fs.h ${RAW_ENGINE_GEN}/bld_nrc_69_cs.h
             COMMAND ${CMAKE_COMMAND} -E make_directory ${RAW_ENGINE_GEN}
             COMMAND ${RAW_DXC_NEXT} -T ps_6_9 -E rawlss5_fs ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/rawlss5_69_fs.h -Vn kDxil_rawlss5_69_fs ${RAW_RAWLSS5_HLSL}
-            DEPENDS ${RAW_RAWLSS5_HLSL} ${RAW_SHARE_HLSL}/LightingCommon.hlsli ${RAW_SHARE_HLSL}/RawTensorMath.hlsli
+            COMMAND ${RAW_DXC_NEXT} -T ps_6_9 -E rawlss85_4k_fs ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/rawlss85_4k_69_fs.h -Vn kDxil_rawlss85_4k_69_fs ${RAW_RAWLSS85_4K_HLSL}
+            COMMAND ${RAW_DXC_NEXT} -T cs_6_9 -E cs_bld_radiance_cache ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/bld_nrc_69_cs.h -Vn kDxil_bld_nrc_69_cs ${RAW_BLD_NRC_HLSL}
+            DEPENDS ${RAW_RAWLSS5_HLSL} ${RAW_BLD_NRC_HLSL} ${RAW_SHARE_HLSL}/LightingCommon.hlsli ${RAW_SHARE_HLSL}/RawTensorMath.hlsli
             COMMENT "dxc 1.9+: native SM 6.9 DXIL 1.9 RAWLSS 6.5 (Long Vectors + wave-quad) -> DXIL header"
             VERBATIM)
-        target_sources(raw_d3d12_bridge PRIVATE ${RAW_ENGINE_GEN}/rawlss5_69_fs.h)
+        target_sources(raw_d3d12_bridge PRIVATE ${RAW_ENGINE_GEN}/rawlss5_69_fs.h ${RAW_ENGINE_GEN}/rawlss85_4k_69_fs.h ${RAW_ENGINE_GEN}/bld_nrc_69_cs.h)
         target_compile_definitions(raw_d3d12_bridge PRIVATE RAW_HAS_SM69_DXIL=1)
+    endif()
+    if(RAW_DXC_610)
+        add_custom_command(
+            OUTPUT ${RAW_ENGINE_GEN}/bld_nrc_610_cs.h
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${RAW_ENGINE_GEN}
+            COMMAND ${RAW_DXC_610} -T cs_6_10 -E cs_bld_radiance_cache ${RAW_DXC_FLAGS} -Fh ${RAW_ENGINE_GEN}/bld_nrc_610_cs.h -Vn kDxil_bld_nrc_610_cs ${RAW_BLD_NRC_HLSL}
+            DEPENDS ${RAW_BLD_NRC_HLSL} ${RAW_SHARE_HLSL}/LightingCommon.hlsli
+            COMMENT "dxc 1.10: native SM 6.10 DXIL 1.10 BuildLang Q16.16 E8 Online MLP -> DXIL header"
+            VERBATIM)
+        target_sources(raw_d3d12_bridge PRIVATE ${RAW_ENGINE_GEN}/bld_nrc_610_cs.h)
+        target_compile_definitions(raw_d3d12_bridge PRIVATE RAW_HAS_SM610_DXIL=1)
     endif()
 endif()
 
@@ -604,7 +621,7 @@ target_link_libraries(raw_dx12_translate PUBLIC dxguid)
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/TxMode.cpp src/d3d11_proxy/TxHarness.cpp)
 # Hot reload (docs/HOT_RELOAD.md): shaders and parameters while the game runs.
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/HotReload.cpp src/d3d11_proxy/Overlay.cpp src/d3d11_proxy/RawApi.cpp
-               src/ui/RawInputEngine.cpp src/ui/RawStudioUi.cpp)
+               src/ui/RawInputEngine.cpp src/ui/RawStudioUi.cpp src/engine_rt/RawScriptVm.cpp)
 # Ray tracing on the game's geometry (docs/RAYTRACING.md), on raw::tx's device.
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/SceneGeometry.cpp src/d3d11_proxy/SceneGeometryBound.cpp src/d3d11_proxy/SceneSkin.cpp src/d3d11_proxy/SceneSkinPrepass.cpp)
 if(RAW_ENGINE_DIR)
@@ -872,7 +889,7 @@ if(RAW_ENGINE_DIR)
                    ${RAW_ENGINE_GEN}/raw_terrain_as.h ${RAW_ENGINE_GEN}/raw_terrain_ms.h ${RAW_ENGINE_GEN}/raw_terrain_vs.h ${RAW_ENGINE_GEN}/raw_terrain_ps.h
                    ${RAW_FLUID_HEADERS} ${RAW_RC_HEADERS} ${RAW_XPBD_HEADERS} ${RAW_OVERLAY_HEADERS} ${RAW_UILIB_HEADERS} ${RAW_LIVE_WORLD_HEADERS} ${RAW_GPU_CULL_HEADERS} ${RAW_LIGHT_CLUSTER_HEADERS} ${RAW_FROXEL_HEADERS} ${RAW_SHADOW_PCSS_HEADERS} ${RAW_GTAO_HEADERS} ${RAW_SSR_HEADERS} ${RAW_AUTO_EXPOSURE_HEADERS} ${RAW_CLOUD_RAYMARCH_HEADERS} ${RAW_POST_CINEMATIC_HEADERS} ${RAW_GPU_PARTICLES_HEADERS} ${RAW_TSR_UPSCALE_HEADERS} ${RAW_WATER_CAUSTICS_HEADERS} ${RAW_SNOW_DEFORM_HEADERS} ${RAW_GRASS_WIND_HEADERS}
                    src/d3d12_bridge/RawAssetBridge.cpp src/d3d12_bridge/RawTextureBridge.cpp src/d3d12_bridge/RawProceduralLib.cpp
-                   src/d3d12_bridge/RawMeshHost.cpp src/d3d12_bridge/RawFluidSimHost.cpp src/d3d12_bridge/RawFluidCompositeHost.cpp src/d3d12_bridge/RawRadianceHost.cpp src/d3d12_bridge/RawXpbdSimHost.cpp src/d3d12_bridge/RawOverlayHost.cpp src/d3d12_bridge/RawUiLib.cpp src/d3d12_bridge/RawLiveWorldHost.cpp src/d3d12_bridge/RawGpuCullHost.cpp src/d3d12_bridge/RawLightClusterHost.cpp src/d3d12_bridge/RawVolumetricFroxelHost.cpp src/d3d12_bridge/RawShadowPcssHost.cpp src/d3d12_bridge/RawGtaoHost.cpp src/d3d12_bridge/RawSsrHost.cpp src/d3d12_bridge/RawAutoExposureHost.cpp src/d3d12_bridge/RawCloudRaymarchHost.cpp src/d3d12_bridge/RawPostCinematicHost.cpp src/d3d12_bridge/RawGpuParticlesHost.cpp src/d3d12_bridge/RawTsrUpscaleHost.cpp src/d3d12_bridge/RawWaterCausticsHost.cpp src/d3d12_bridge/RawSnowDeformHost.cpp src/d3d12_bridge/RawGrassWindHost.cpp src/d3d12_bridge/RawOverrideRegistry.cpp src/d3d12_bridge/RawBindlessHeap.cpp
+                   src/d3d12_bridge/RawMeshHost.cpp src/d3d12_bridge/RawFluidSimHost.cpp src/d3d12_bridge/RawFluidCompositeHost.cpp src/d3d12_bridge/RawRadianceHost.cpp src/d3d12_bridge/RawXpbdSimHost.cpp src/d3d12_bridge/RawOverlayHost.cpp src/d3d12_bridge/RawUiLib.cpp src/d3d12_bridge/RawLiveWorldHost.cpp src/d3d12_bridge/RawGpuCullHost.cpp src/d3d12_bridge/RawLightClusterHost.cpp src/d3d12_bridge/RawVolumetricFroxelHost.cpp src/d3d12_bridge/RawShadowPcssHost.cpp src/d3d12_bridge/RawGtaoHost.cpp src/d3d12_bridge/RawSsrHost.cpp src/d3d12_bridge/RawAutoExposureHost.cpp src/d3d12_bridge/RawCloudRaymarchHost.cpp src/d3d12_bridge/RawPostCinematicHost.cpp src/d3d12_bridge/RawGpuParticlesHost.cpp src/d3d12_bridge/RawTsrUpscaleHost.cpp src/d3d12_bridge/RawWaterCausticsHost.cpp src/d3d12_bridge/RawSnowDeformHost.cpp src/d3d12_bridge/RawGrassWindHost.cpp src/d3d12_bridge/RawOverrideRegistry.cpp src/d3d12_bridge/RawBcDdsStreamer.cpp src/d3d12_bridge/RawBindlessHeap.cpp
                    src/d3d12_bridge/RawAsyncCompute.cpp src/d3d12_bridge/RawIndirectBatch.cpp src/d3d12_bridge/RawAssetStream.cpp
                    src/worldgen/RawTerrainGen.cpp src/worldgen/RawHydrologyGen.cpp src/worldgen/RawBiomeWorld.cpp src/worldgen/RawMeshPipeline.cpp src/worldgen/RawFloraEngine.cpp src/worldgen/RawWeatherSim.cpp src/worldgen/RawWorldShowcase.cpp src/worldgen/RawEsmWorldLoader.cpp src/worldgen/RawEsmModelResolver.cpp src/worldgen/RawEsmNpcWeatherLoader.cpp src/worldgen/RawTamrielWorldStreamer.cpp src/worldgen/RawWorldPhysics.cpp src/worldgen/RawNavMeshAi.cpp src/worldgen/RawWorldEcosystem.cpp src/worldgen/RawWildlifeBoids.cpp src/worldgen/RawSettlementSim.cpp src/worldgen/RawWorldEventDirector.cpp src/worldgen/RawFactionDiplomacy.cpp src/worldgen/RawWorldSerializer.cpp src/worldgen/RawDungeonGen.cpp src/worldgen/RawSkeletonAnimEngine.cpp src/worldgen/RawCombatSandboxEngine.cpp src/worldgen/RawQuestStoryEngine.cpp src/worldgen/RawCraftingInventoryEngine.cpp src/worldgen/RawLivingWorldSchedule.cpp src/worldgen/RawGameTheoryAi.cpp src/worldgen/RawBsaArchive.cpp src/worldgen/RawNifLoader.cpp src/worldgen/RawDdsDecoder.cpp src/worldgen/RawDestructionEngine.cpp
                    src/engine_rt/raw_job_system.cpp
@@ -1423,11 +1440,14 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/audio/RawAudioOutput.cpp
         src/engine_rt/raw_slab_allocator.cpp
         src/engine_rt/raw_job_system.cpp
+        src/engine_rt/RawScriptVm.cpp
+        src/engine_rt/RawAnimGraph.cpp
+        src/assets/RawOverrideRegistry.cpp
         src/engine_rt/rt_patch.cpp)
     set_target_properties(raw_engine PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    target_include_directories(raw_engine PRIVATE include src/engine_rt src/ce_runtime src/d3d11_proxy src/audio "${RAW_ZYDIS_ROOT}/include")
+    target_include_directories(raw_engine PRIVATE include src/engine_rt src/assets src/ce_runtime src/d3d11_proxy src/audio "${RAW_ZYDIS_ROOT}/include")
     target_compile_definitions(raw_engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN ZYDIS_STATIC_BUILD ZYCORE_STATIC_BUILD)
     target_link_libraries(raw_engine PRIVATE ${RAW_ZYDIS_LIB} ${RAW_ZYCORE_LIB} version winmm)
 

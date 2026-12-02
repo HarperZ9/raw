@@ -634,6 +634,23 @@ HRESULT STDMETHODCALLTYPE WrappedDevice::CreateSamplerState(
     const D3D11_SAMPLER_DESC* pSamplerDesc,
     ID3D11SamplerState** ppSamplerState)
 {
+    if (pSamplerDesc && !PG_IsSafeMode()) {
+        const bool isComp = (pSamplerDesc->Filter >= D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT);
+        const bool isTiledWorld =
+            (pSamplerDesc->AddressU == D3D11_TEXTURE_ADDRESS_WRAP || pSamplerDesc->AddressU == D3D11_TEXTURE_ADDRESS_MIRROR) &&
+            (pSamplerDesc->AddressV == D3D11_TEXTURE_ADDRESS_WRAP || pSamplerDesc->AddressV == D3D11_TEXTURE_ADDRESS_MIRROR);
+        const bool isLinearOrAniso =
+            (pSamplerDesc->Filter == D3D11_FILTER_MIN_MAG_MIP_LINEAR ||
+             pSamplerDesc->Filter == D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT ||
+             pSamplerDesc->Filter == D3D11_FILTER_ANISOTROPIC);
+        if (!isComp && isTiledWorld && isLinearOrAniso && pSamplerDesc->MaxLOD >= 4.0f) {
+            D3D11_SAMPLER_DESC up = *pSamplerDesc;
+            up.Filter = D3D11_FILTER_ANISOTROPIC;
+            up.MaxAnisotropy = 16u;
+            up.MipLODBias = (up.MipLODBias > -0.35f) ? -0.35f : up.MipLODBias;
+            return m_real->CreateSamplerState(&up, ppSamplerState);
+        }
+    }
     return m_real->CreateSamplerState(pSamplerDesc, ppSamplerState);
 }
 

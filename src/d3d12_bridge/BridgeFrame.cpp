@@ -64,6 +64,8 @@ const char* DebugViewLabel(uint32_t v)
         case 34u: return "34 FLORA/BARK/PINE AUDIT";
         case 35u: return "35 MOTION/OUTLINE RISK";
         case 36u: return "36 FIRE/MELT/SOLVER MAP";
+        case 37u: return "37 SM6.9/6.10 E8-NRC + ONLINE MLP";
+        case 38u: return "38 3-CASCADE E8 CLIPMAP (48U/192U/768U)";
         case 1u:  return "1 WORLD NORMALS";
         case 2u:  return "2 GPU SNOW/GRASS/CAUST";
         case 8u:  return "8 RAW ALBEDO";
@@ -83,6 +85,8 @@ const char* DebugViewLegend(uint32_t v)
         case 34u: return "GRN=PINE LIME=3DGRASS AMBER=BARK | RED=BLACK MAG=BLEACH";
         case 35u: return "AMBER=ACTOR SILHOUETTE RISK | YELLOW=WORLD EDGE JUMP";
         case 36u: return "R=FIRE/MELT/CHAR | G=SNOW+GRASS FIELD | B=CAUSTICS/SPEC";
+        case 37u: return "TURBO=Q16.16 E8 RADIANCE + ONLINE MLP GAIN | CYAN=VOXEL GRID";
+        case 38u: return "CYAN=48U NEAR | GOLD=192U MID | MAGENTA=768U FAR CLIPMAP";
         case 1u:  return "RGB = 0.5 + 0.5 * WORLD NORMAL (Z-UP)";
         case 2u:  return "R=SNOW DEPTH | G=GRASS WIND BEND | B=WATER CAUSTICS";
         case 8u:  return "UNLIT G-BUFFER ALBEDO (BASE COLOR)";
@@ -237,6 +241,15 @@ LiveWorldBridgeRuntime& GetLiveWorldRuntime(const D3D12Bridge::Impl* impl)
 
 void D3D12Bridge::Impl::EmitLiveTelemetry(bool rtActive)
 {
+    if (frames > 30ull && (frames % 90ull) == 0ull && dev12 && queue && bindless.Ready()) {
+        std::string lruMsg;
+        const bool isIntCell = (lighting.sunColour[3] < 0.5f);
+        if (bcStreamer.TickHoldResidencyLru(dev12.Get(), queue.Get(), &bindless,
+                                            lighting.posAdjust[0], lighting.posAdjust[1], isIntCell, &lruMsg) && !lruMsg.empty()) {
+            log("%s", lruMsg.c_str());
+        }
+    }
+
     LiveWorldBridgeRuntime& lwRt = GetLiveWorldRuntime(this);
     const bool forceFlush = lwRt.telemetryDirty;
     if (!forceFlush && frames != 1ull && (frames % 180ull) != 0ull) return;
@@ -800,16 +813,16 @@ void D3D12Bridge::Impl::PollOverlayHotkey()
     overlayPrevF9Down = f9Down;
 
     LiveWorldBridgeRuntime& lwRt = GetLiveWorldRuntime(this);
-    const bool f10Down = appFocused && ((GetAsyncKeyState(VK_F10) & 0x8000) != 0);
-    if (f10Down && !lwRt.prevF10Down) {
+    const bool f8Down = appFocused && ((GetAsyncKeyState(VK_F8) & 0x8000) != 0);
+    if (f8Down && !lwRt.prevF10Down) {
         lwRt.debugDrawerEnabled = !lwRt.debugDrawerEnabled;
         lwRt.telemetryDirty = true;
-        log("[DebugLayers] F10 toggled Debug Drawer -> %s (activeDebugView=%u: %s)",
+        log("[DebugLayers] F8 toggled Debug Drawer -> %s (activeDebugView=%u: %s)",
             lwRt.debugDrawerEnabled ? "ON" : "OFF",
             static_cast<unsigned>(lwRt.activeDebugView),
             DebugViewLabel(lwRt.activeDebugView));
     }
-    lwRt.prevF10Down = f10Down;
+    lwRt.prevF10Down = f8Down;
 
     const bool f11Down = appFocused && ((GetAsyncKeyState(VK_F11) & 0x8000) != 0);
     if (f11Down && !lwRt.prevF11Down) {
@@ -882,6 +895,50 @@ bool D3D12Bridge::Impl::ExecuteOverlayHudOnQueue(bool isInterior)
         orderedHist[i] = frameMsHistory[(startIdx + i) % 64u];
     }
 
+    const int32_t hudCellX = static_cast<int32_t>(std::floor(lighting.posAdjust[0] / 4096.0f));
+    const int32_t hudCellY = static_cast<int32_t>(std::floor(lighting.posAdjust[1] / 4096.0f));
+    const float   hudCamZ  = lighting.posAdjust[2];
+    const bool    inTamrielBounds = (!isInterior && lastWorldStats.activeChunkCount == 0u &&
+                                     hudCellX >= -58 && hudCellX <= 52 && hudCellY >= -44 && hudCellY <= 38);
+
+    const char* landmark = isInterior ? "INTERIOR" : raw::worldgen::GetBiomeName(lastWorldStats.cameraBiome);
+    if (inTamrielBounds) {
+        float holdBaseC = 11.5f;
+        if (hudCamZ > 11000.0f || (hudCellX >= 9 && hudCellX <= 19 && hudCellY >= -18 && hudCellY <= -9 && hudCamZ > 5500.0f)) {
+            landmark = "HIGH HROTHGAR PEAK"; holdBaseC = -11.5f;
+        } else if (hudCellX >= 1 && hudCellX <= 8 && hudCellY >= -16 && hudCellY <= -9) {
+            landmark = "RIVERWOOD VALLEY"; holdBaseC = 13.8f;
+        } else if (hudCellX >= -8 && hudCellX <= 12 && hudCellY >= -8 && hudCellY <= 6) {
+            landmark = "WHITERUN TUNDRA"; holdBaseC = 14.2f;
+        } else if (hudCellY > 14 && hudCellX >= -10) {
+            landmark = "WINTERHOLD GLACIER"; holdBaseC = -11.8f;
+        } else if (hudCellX > 14 && hudCellY >= -8 && hudCellY <= 14) {
+            landmark = (hudCellY > 4) ? "WINDHELM SNOWFIELDS" : "EASTMARCH SPRINGS";
+            holdBaseC = (hudCellY > 4) ? -7.2f : 15.6f;
+        } else if (hudCellX > 12 && hudCellY < -8) {
+            landmark = "THE RIFT BIRCHWOODS"; holdBaseC = 13.0f;
+        } else if (hudCellY < -14 && hudCellX < 12) {
+            landmark = "FALKREATH PINEWOODS"; holdBaseC = 12.4f;
+        } else if (hudCellX < -12 && hudCellY > 12) {
+            landmark = "HAAFINGAR COAST"; holdBaseC = 7.6f;
+        } else if (hudCellX >= -14 && hudCellX <= 4 && hudCellY > 6 && hudCellY <= 18) {
+            landmark = "HJAALMARCH MARSH"; holdBaseC = 8.4f;
+        } else if (hudCellX < -14 && hudCellY <= 12) {
+            landmark = "THE REACH CRAGS"; holdBaseC = 11.2f;
+        } else {
+            landmark = "SKYRIM EXTERIOR"; holdBaseC = 10.5f;
+        }
+        const float altMeters = std::max(0.0f, (hudCamZ + 3000.0f) * (1.0f / 70.0f));
+        float tamrielTempC = holdBaseC - altMeters * 0.0065f - fi.rainIntensity * 2.5f - cloudCover * 1.4f;
+        if (seasonSnowM > 0.05f || weatherSnow > 0.15f) {
+            tamrielTempC = std::min(tamrielTempC, -2.5f - weatherSnow * 6.0f);
+        }
+        skinTempC = tamrielTempC;
+    } else if (isInterior) {
+        skinTempC = 18.5f;
+    }
+    if (!landmark) landmark = "TAMRIEL";
+
     const char* seasonName = "AUTUMN";
     if (seasonSnowM > 0.05f || skinTempC < 0.0f) seasonName = "WINTER";
     else if (skinTempC > 18.0f) seasonName = "SUMMER";
@@ -894,9 +951,6 @@ bool D3D12Bridge::Impl::ExecuteOverlayHudOnQueue(bool isInterior)
     else if (fi.rainIntensity > 0.55f) weatherName = "STORM";
     else if (fi.rainIntensity > 0.12f) weatherName = "RAIN";
     else if (cloudCover > 0.65f) weatherName = "OVERCAST";
-
-    const char* landmark = isInterior ? "INTERIOR" : raw::worldgen::GetBiomeName(lastWorldStats.cameraBiome);
-    if (!landmark) landmark = "TAMRIEL";
 
     OverlayTelemetrySnapshot snap{};
     snap.fps            = (lastFrameMs > 0.05f) ? (1000.0f / lastFrameMs) : 0.0f;
@@ -951,7 +1005,7 @@ bool D3D12Bridge::Impl::ExecuteOverlayHudOnQueue(bool isInterior)
         dbgSnap.grassWindActive  = (lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready());
         dbgSnap.originX          = 16u;
         dbgSnap.originY          = 16u;
-        dbgSnap.scale            = (cfg.height >= 1800u) ? 2u : 1u;
+        dbgSnap.scale            = (cfg.height >= 1000u) ? 2u : 1u;
         dbgSnap.historyFrameMs   = orderedHist;
         dbgSnap.historyCount     = histCount;
 
@@ -963,7 +1017,7 @@ bool D3D12Bridge::Impl::ExecuteOverlayHudOnQueue(bool isInterior)
         hud.enabled    = true;
         hud.originX    = 16u;
         hud.originY    = 16u;
-        hud.glyphScale = (cfg.height >= 1800u) ? 2u : 1u;
+        hud.glyphScale = (cfg.height >= 1000u) ? 2u : 1u;
         hud.opacity    = 0.86f;
         hud.srgbOutput = isSrgbTarget;
         FormatEngineTelemetryLines(snap, hud);
@@ -2518,52 +2572,57 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     const bool skipFireCompositeForDebug = (lpDebugView != 0u && lpDebugView != 36u) || (lpWaterView != 0u);
 
     // Determine whether live RawTerrainWorld.hlsl multi-biome rendering runs after LightingPass this frame.
+    const bool hasLiveSun = m->lighting.hasSun &&
+        ((m->lighting.sunColour[0] + m->lighting.sunColour[1] + m->lighting.sunColour[2]) > 0.015f);
     const bool isInterior = m->lighting.hasEngineCell
         ? m->lighting.isInterior
-        : !(s.hasShadows && m->lighting.hasCascades);
+        : (!hasLiveSun && !(s.hasShadows && m->lighting.hasCascades));
     const void* terrainU = nullptr;
     size_t terrainUb = 0;
     const bool runTerrain = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && !isInterior &&
                             !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
                             LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
-    const bool runFluid = m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
-    const bool runRadiance = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid &&
+    static const int s_standaloneSims = GetPrivateProfileIntA("D3D12Bridge", "StandaloneSims", 0, "d3d11_proxy.ini");
+    const bool allowStandalone = (s_standaloneSims != 0);
+    const bool runFluid = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
+    const bool runRadiance = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid &&
                              m->radianceReady && m->radianceHost.ScreenGIReady();
-    const bool runXpbd = m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();
-    const bool runGpuCull = m->cfg.lightingPass && m->lighting.valid && m->gpuCullReady && m->gpuCull &&
+    const bool runXpbd = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();
+    const bool runGpuCull = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuCullReady && m->gpuCull &&
                             m->gpuCull->Ready() && m->depthIn.res12 != nullptr;
-    const bool runLightClusters = m->cfg.lightingPass && m->lighting.valid && m->lightClustersReady &&
+    const bool runLightClusters = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->lightClustersReady &&
                                   m->lightClusters && m->lightClusters->Ready();
-    const bool runVolFroxels = m->cfg.lightingPass && m->lighting.valid && m->volFroxelsReady &&
+    const bool runVolFroxels = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->volFroxelsReady &&
                                m->volFroxels && m->volFroxels->Ready();
-    const bool runShadowPcss = m->cfg.lightingPass && m->lighting.valid && m->shadowPcssReady &&
+    const bool runShadowPcss = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->shadowPcssReady &&
                                m->shadowPcss && m->shadowPcss->Ready() && m->depthIn.res12 != nullptr;
-    const bool runGtao = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->gtaoHostReady &&
+    const bool runGtao = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->gtaoHostReady &&
                          m->gtaoHost && m->gtaoHost->Ready() && m->depthIn.res12 != nullptr;
-    const bool runSsr = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->ssrHostReady &&
+    const bool runSsr = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->ssrHostReady &&
                         m->ssrHost && m->ssrHost->Ready() && m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runAutoExposure = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->autoExposureReady &&
+    const bool runAutoExposure = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->autoExposureReady &&
                                  m->autoExposure && m->autoExposure->Ready() && m->colorOut.res12 != nullptr;
-    const bool runCloudRaymarch = m->cfg.lightingPass && m->lighting.valid && m->cloudRaymarchReady &&
+    const bool runCloudRaymarch = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->cloudRaymarchReady &&
                                   m->cloudRaymarch && m->cloudRaymarch->Ready();
-    const bool runPostCinematic = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->postCinematicReady &&
+    const bool runPostCinematic = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->postCinematicReady &&
                                   m->postCinematic && m->postCinematic->Ready() &&
                                   m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runGpuParticles = m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
+    const bool runGpuParticles = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
                                  m->gpuParticles && m->gpuParticles->Ready();
-    const bool runTsrUpscale = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->tsrUpscaleReady &&
+    const bool runTsrUpscale = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->tsrUpscaleReady &&
                                m->tsrUpscale && m->tsrUpscale->Ready() &&
                                m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runWaterCaustics = m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
+    const bool runWaterCaustics = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
                                   m->waterCaustics && m->waterCaustics->Ready();
-    const bool runSnowDeform = m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
+    const bool runSnowDeform = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
                                m->snowDeform && m->snowDeform->Ready();
     LiveWorldBridgeRuntime& lwRt = GetLiveWorldRuntime(m.get());
     if (m->cfg.lightingPass && m->lighting.valid && m->dev12 && m->queue) {
         lwRt.EnsureInit(m->dev12.Get(), m->queue.Get(), m->log);
     }
-    const bool runGrassWind = m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
-    const bool runLiveWorld = m->cfg.lightingPass && m->lighting.valid && lwRt.liveWorldReady && lwRt.liveWorld &&
+    const bool runGrassWind = allowStandalone && m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
+    const bool runLiveWorld = (allowStandalone || lwRt.activeDebugView != 0u) &&
+                              m->cfg.lightingPass && m->lighting.valid && lwRt.liveWorldReady && lwRt.liveWorld &&
                               lwRt.liveWorld->Ready() && m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr &&
                               (!anyPipelineDebugView || lwRt.activeDebugView != 0u);
     const bool runOverlay = (m->overlayHudEnabled || lwRt.debugDrawerEnabled || lwRt.activeDebugView != 0u) &&
@@ -2819,7 +2878,7 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
                 std::memcpy(lwp.viewToWorld, u->viewToWorld, sizeof(lwp.viewToWorld));
                 if (std::isfinite(u->seasonThermal0[0])) lwp.seasonSnowDepthM = std::max(0.0f, u->seasonThermal0[0]);
                 const float wSnow = std::isfinite(u->weather[1]) ? std::clamp(u->weather[1], 0.0f, 1.0f) : 0.0f;
-                lwp.snowBaselineDepthM = std::clamp(0.12f + wSnow * 0.42f, 0.12f, 0.55f);
+                lwp.snowBaselineDepthM = (wSnow > 0.02f || lwp.seasonSnowDepthM > 0.02f) ? std::clamp(wSnow * 0.50f + lwp.seasonSnowDepthM, 0.0f, 0.65f) : 0.0f;
                 lwp.lightingDebugActive = anyPipelineDebugView;
             }
 

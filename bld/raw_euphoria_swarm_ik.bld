@@ -1,0 +1,31 @@
+// raw_euphoria_swarm_ik.bld: Superoptimized BuildLang 2.0.0 Euphoria Reactive
+// Counterbalance Biomechanics + Swarm Distance-Tiered Skeletal LOD Decoupler.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn select_swarm_ik_lod(dist_u: i64, actor_rank: i64) -> i64 {
+    if dist_u < 1800 && actor_rank < 12 { return 0; }
+    if dist_u < 4200 && actor_rank < 28 { return 1; }
+    return 2;
+}
+
+fn eval_euphoria_balance_lean_q16(lat_accel_q16: i64, slope_grade_q16: i64, hit_stagger_q16: i64) -> i64 {
+    let bank: i64 = clamp_q16((lat_accel_q16 * 14745) / 65536, -16384, 16384);
+    let uphill: i64 = clamp_q16((slope_grade_q16 * 22937) / 65536, -13107, 13107);
+    let brace: i64 = clamp_q16((hit_stagger_q16 * 29491) / 65536, -19660, 19660);
+    return clamp_q16(bank + uphill + brace, -26214, 26214);
+}
+
+fn main() -> i32 ~ Console {
+    let lod_near: i64 = select_swarm_ik_lod(420, 2);
+    let lod_mid: i64 = select_swarm_ik_lod(2600, 16);
+    let lod_horde: i64 = select_swarm_ik_lod(6400, 40);
+    let lean: i64 = eval_euphoria_balance_lean_q16(42000, 18000, 12000);
+    if lod_near != 0 || lod_mid != 1 || lod_horde != 2 || lean <= 0 { return 1; }
+    println("RAW_EUPHORIA_SWARM_IK_PASS lod0={} lod1={} lod2={} lean={}", lod_near, lod_mid, lod_horde, lean);
+    return 0;
+}

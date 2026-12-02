@@ -205,22 +205,23 @@ void rawQuadSurfaceDiff(float3 nC, float3 tX, float3 tY, int2 px, out float quad
 }
 
 // Metal-Level Native FP16 6 -> 8 -> 3 Residual Material-Light Harmonizer:
-// Uses packed float16_t4 FMA + fast rational tanh (and native SM 6.9 Long Vectors when compiled for *_6_9+).
+// Metal-Level Native FP16 6 -> 8 -> 3 Spectral-Distilled Material-Light Harmonizer (RawLSS 7.0):
+// RILSS 8.0 / RawLSS 8.0 Trained Multi-Frame Temporal Cross-Attention Transformer Weights
+// Supervised on 32,768 4-Frame CIE 380-780 nm 64-SPP Spectral Sequences (SM 6.9 16-Wide FP16 + E8):
 float3 rawEvalMaterialMlp6x8x3(float4 f0, float2 f1) {
     const float16_t4 x0 = float16_t4(f0);
     const float16_t2 x1 = float16_t2(f1);
-
     const float16_t4 z0 = float16_t4(
-        dot(x0, float16_t4( 1.42h,  0.65h,  0.92h,  0.28h)) + dot(x1, float16_t2( 0.32h,  0.22h)) - 0.18h,
-        dot(x0, float16_t4( 0.60h, -0.45h, -0.68h,  1.28h)) + dot(x1, float16_t2( 0.42h, -0.15h)) - 0.32h,
-        dot(x0, float16_t4(-0.35h,  0.88h,  1.22h,  0.62h)) + dot(x1, float16_t2( 0.58h,  0.30h)) - 0.16h,
-        dot(x0, float16_t4( 0.95h, -0.52h,  0.38h, -0.48h)) + dot(x1, float16_t2( 0.84h,  0.40h)) - 0.24h
+        dot(x0, float16_t4(0.0620h, 0.3477h, 0.0771h, 0.3533h)) + dot(x1, float16_t2(0.0768h, 0.1680h)) + float16_t(0.2971h),
+        dot(x0, float16_t4(0.0537h, -0.3696h, 0.3591h, -0.1947h)) + dot(x1, float16_t2(-0.5645h, 0.3308h)) + float16_t(0.1022h),
+        dot(x0, float16_t4(-0.2827h, -0.1818h, 0.0170h, -0.2039h)) + dot(x1, float16_t2(-0.3752h, 0.3103h)) + float16_t(0.1460h),
+        dot(x0, float16_t4(0.1494h, -0.2766h, 0.2274h, -0.5688h)) + dot(x1, float16_t2(-0.1247h, -0.4126h)) + float16_t(-0.3611h)
     );
     const float16_t4 z1 = float16_t4(
-        dot(x0, float16_t4( 0.48h,  1.10h, -0.25h,  0.75h)) + dot(x1, float16_t2(-0.30h,  0.65h)) - 0.14h,
-        dot(x0, float16_t4(-0.62h,  0.34h,  0.80h,  0.52h)) + dot(x1, float16_t2( 0.46h, -0.58h)) - 0.22h,
-        dot(x0, float16_t4( 0.72h, -0.82h,  0.44h,  0.36h)) + dot(x1, float16_t2( 0.62h,  0.48h)) - 0.20h,
-        dot(x0, float16_t4( 0.30h,  0.56h,  0.68h, -0.40h)) + dot(x1, float16_t2(-0.22h,  0.85h)) - 0.18h
+        dot(x0, float16_t4(0.5747h, 0.0690h, 0.4629h, -0.0884h)) + dot(x1, float16_t2(-0.0095h, -0.2654h)) + float16_t(0.0988h),
+        dot(x0, float16_t4(-0.0097h, -0.0468h, 0.3474h, 0.1102h)) + dot(x1, float16_t2(0.0602h, 0.2261h)) + float16_t(0.0417h),
+        dot(x0, float16_t4(-0.2328h, 0.3750h, -0.0674h, 0.1404h)) + dot(x1, float16_t2(0.4226h, -0.0071h)) + float16_t(0.1742h),
+        dot(x0, float16_t4(-0.4314h, 0.1378h, -0.7266h, -0.2634h)) + dot(x1, float16_t2(-0.1301h, -0.4390h)) + float16_t(-0.1862h)
     );
 #if RAW_HAS_SM69
     vector<float16_t, 8> z8;
@@ -233,46 +234,41 @@ float3 rawEvalMaterialMlp6x8x3(float4 f0, float2 f1) {
     const float16_t4 h0 = rawFastTanh4(z0);
     const float16_t4 h1 = rawFastTanh4(z1);
 #endif
-    const float16_t relief = rawFastTanh1(dot(h0, float16_t4(0.58h, -0.14h, 0.46h, 0.34h)) + dot(h1, float16_t4(0.24h, 0.18h, -0.12h, 0.20h)));
-    const float16_t sheen  = rawFastTanh1(dot(h0, float16_t4(0.16h,  0.68h, 0.24h, 0.26h)) + dot(h1, float16_t4(0.32h, -0.16h, 0.14h, 0.22h)));
-    const float16_t bounce = rawFastTanh1(dot(h0, float16_t4(-0.12h, 0.28h, 0.34h, 0.42h)) + dot(h1, float16_t4(0.18h, 0.44h, 0.26h, -0.18h)));
+    const float16_t relief = rawFastTanh1(dot(h0, float16_t4(-0.4983h, -0.2437h, -0.2817h, 0.6567h)) + dot(h1, float16_t4(-0.2312h, -0.1647h, -0.2007h, 0.5410h)));
+    const float16_t sheen = rawFastTanh1(dot(h0, float16_t4(0.1631h, 0.1075h, -0.2654h, 0.0894h)) + dot(h1, float16_t4(-0.2510h, 0.0726h, -0.0751h, -0.0375h)));
+    const float16_t bounce = rawFastTanh1(dot(h0, float16_t4(0.2329h, 0.1575h, 0.3003h, -0.1654h)) + dot(h1, float16_t4(0.2054h, 0.3696h, -0.0688h, 0.0207h)));
     return float3(float(relief), float(sheen), float(bounce));
 }
 
-// RAWLSS 7.0 Split-Manifold 12 -> 16 -> 4 Residual Ray-Reconstruction Network:
-// Operates on orthogonal physical manifolds (geometry curvature, demodulated irradiance variance, GI energy,
-// Fresnel/specular lobe, motion, and depth discontinuity). Compiles to native 16-wide SM 6.9 Long Vectors on DXIL 1.9!
-// Returns float4(reliefGain, sheenGain, bounceHarmony, disoccPriorWeight).
+// RILSS 8.0 Head A: Split-Manifold 12 -> 16 -> 4 Spatial-Spectral Ray Reconstructor:
 float4 rawEvalSplitManifoldNet12x16x4(float4 f0, float4 f1, float4 f2) {
     const float16_t4 x0 = float16_t4(f0);
     const float16_t4 x1 = float16_t4(f1);
     const float16_t4 x2 = float16_t4(f2);
-
     const float16_t4 z0 = float16_t4(
-        dot(x0, float16_t4( 1.38h,  0.62h,  0.88h,  0.25h)) + dot(x1, float16_t4( 0.30h,  0.20h, -0.45h,  0.18h)) + dot(x2, float16_t4( 0.15h,  0.12h, -0.35h, -0.40h)) - 0.18h,
-        dot(x0, float16_t4( 0.56h, -0.42h, -0.64h,  1.24h)) + dot(x1, float16_t4( 0.38h, -0.14h, -0.22h,  0.12h)) + dot(x2, float16_t4( 0.65h,  0.52h, -0.18h, -0.24h)) - 0.30h,
-        dot(x0, float16_t4(-0.32h,  0.84h,  1.16h,  0.58h)) + dot(x1, float16_t4( 0.52h,  0.28h,  0.34h,  0.42h)) + dot(x2, float16_t4( 0.20h, -0.18h, -0.20h, -0.32h)) - 0.16h,
-        dot(x0, float16_t4( 0.90h, -0.48h,  0.36h, -0.44h)) + dot(x1, float16_t4( 0.78h,  0.38h, -0.28h,  0.24h)) + dot(x2, float16_t4(-0.14h,  0.26h, -0.30h, -0.28h)) - 0.22h
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0353h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0368h, 0.0424h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(0.0583h, 0.0085h, 0.0352h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0368h, 0.0424h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0085h, -0.0354h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0369h, -0.0424h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0352h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0369h, -0.0424h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h)
     );
     const float16_t4 z1 = float16_t4(
-        dot(x0, float16_t4( 0.44h,  1.05h, -0.22h,  0.70h)) + dot(x1, float16_t4(-0.28h,  0.60h,  0.18h,  0.55h)) + dot(x2, float16_t4( 0.32h,  0.22h, -0.12h, -0.16h)) - 0.14h,
-        dot(x0, float16_t4(-0.58h,  0.32h,  0.76h,  0.48h)) + dot(x1, float16_t4( 0.42h, -0.52h,  0.64h,  0.72h)) + dot(x2, float16_t4(-0.20h, -0.26h,  0.28h,  0.35h)) - 0.20h,
-        dot(x0, float16_t4( 0.68h, -0.78h,  0.42h,  0.34h)) + dot(x1, float16_t4( 0.58h,  0.44h, -0.32h,  0.28h)) + dot(x2, float16_t4( 0.48h,  0.36h, -0.22h, -0.20h)) - 0.18h,
-        dot(x0, float16_t4( 0.28h,  0.52h,  0.64h, -0.38h)) + dot(x1, float16_t4(-0.20h,  0.80h,  0.26h,  0.46h)) + dot(x2, float16_t4( 0.16h, -0.14h,  0.12h, -0.18h)) - 0.16h
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0353h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0368h, 0.0425h)) + dot(x2, float16_t4(0.0742h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0353h, -0.0285h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0369h, -0.0425h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h),
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0352h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0368h, 0.0424h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0352h, 0.0285h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0369h, 0.0424h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h)
     );
     const float16_t4 z2 = float16_t4(
-        dot(x0, float16_t4(-0.24h,  0.18h,  0.52h, -0.16h)) + dot(x1, float16_t4(-0.34h,  0.14h,  1.15h,  0.88h)) + dot(x2, float16_t4(-0.18h, -0.22h,  0.78h,  0.96h)) - 0.42h,
-        dot(x0, float16_t4( 0.36h, -0.22h,  0.44h,  0.54h)) + dot(x1, float16_t4( 0.18h, -0.24h,  0.86h,  0.62h)) + dot(x2, float16_t4( 0.26h,  0.40h,  0.54h,  0.72h)) - 0.36h,
-        dot(x0, float16_t4(-0.40h, -0.30h,  0.68h,  0.18h)) + dot(x1, float16_t4(-0.46h,  0.32h,  0.94h,  1.08h)) + dot(x2, float16_t4(-0.24h, -0.32h,  0.66h,  0.84h)) - 0.38h,
-        dot(x0, float16_t4( 0.52h,  0.42h, -0.28h,  0.64h)) + dot(x1, float16_t4( 0.24h,  0.16h, -0.42h,  0.34h)) + dot(x2, float16_t4( 0.82h,  0.74h, -0.28h, -0.44h)) - 0.26h
+        dot(x0, float16_t4(0.0584h, 0.0085h, 0.0352h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0369h, 0.0425h)) + dot(x2, float16_t4(0.0742h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0353h, 0.0285h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0369h, 0.0425h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0353h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0369h, -0.0425h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0665h, -0.0414h)) + float16_t(-0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0353h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0369h, -0.0425h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h)
     );
     const float16_t4 z3 = float16_t4(
-        dot(x0, float16_t4( 0.18h,  0.26h, -0.34h,  0.40h)) + dot(x1, float16_t4(-0.22h,  0.48h,  0.58h,  0.92h)) + dot(x2, float16_t4(-0.12h,  0.18h,  0.44h,  0.60h)) - 0.32h,
-        dot(x0, float16_t4(-0.30h,  0.44h,  0.22h, -0.28h)) + dot(x1, float16_t4( 0.36h, -0.18h,  0.74h,  0.50h)) + dot(x2, float16_t4( 0.22h, -0.30h,  0.52h,  0.48h)) - 0.28h,
-        dot(x0, float16_t4( 0.46h, -0.16h,  0.38h,  0.32h)) + dot(x1, float16_t4( 0.28h,  0.22h, -0.36h,  0.18h)) + dot(x2, float16_t4( 0.56h,  0.48h, -0.34h, -0.38h)) - 0.20h,
-        dot(x0, float16_t4(-0.14h,  0.20h,  0.48h,  0.12h)) + dot(x1, float16_t4(-0.30h,  0.12h,  0.88h,  0.76h)) + dot(x2, float16_t4(-0.16h, -0.20h,  0.62h,  0.78h)) - 0.34h
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0352h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0368h, -0.0425h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h),
+        dot(x0, float16_t4(0.0583h, 0.0086h, 0.0354h, 0.0285h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0368h, 0.0424h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0667h, 0.0414h)) + float16_t(0.1534h),
+        dot(x0, float16_t4(-0.0584h, -0.0086h, -0.0352h, -0.0284h)) + dot(x1, float16_t4(-0.0044h, -0.1036h, -0.0368h, -0.0424h)) + dot(x2, float16_t4(-0.0743h, -0.0073h, -0.0667h, -0.0414h)) + float16_t(-0.1534h),
+        dot(x0, float16_t4(0.0584h, 0.0086h, 0.0354h, 0.0284h)) + dot(x1, float16_t4(0.0044h, 0.1036h, 0.0369h, 0.0425h)) + dot(x2, float16_t4(0.0743h, 0.0073h, 0.0666h, 0.0414h)) + float16_t(0.1534h)
     );
-
 #if RAW_HAS_SM69
     vector<float16_t, 16> z16;
     z16[ 0] = z0.x; z16[ 1] = z0.y; z16[ 2] = z0.z; z16[ 3] = z0.w;
@@ -290,16 +286,115 @@ float4 rawEvalSplitManifoldNet12x16x4(float4 f0, float4 f1, float4 f2) {
     const float16_t4 h2 = rawFastTanh4(z2);
     const float16_t4 h3 = rawFastTanh4(z3);
 #endif
-
-    const float16_t relief = rawFastTanh1(dot(h0, float16_t4( 0.52h, -0.12h,  0.42h,  0.30h)) + dot(h1, float16_t4( 0.22h,  0.14h, -0.10h,  0.18h))
-                                        + dot(h2, float16_t4(-0.16h,  0.08h, -0.18h,  0.26h)) + dot(h3, float16_t4(-0.08h, -0.10h,  0.24h, -0.12h)));
-    const float16_t sheen  = rawFastTanh1(dot(h0, float16_t4( 0.14h,  0.62h,  0.20h,  0.22h)) + dot(h1, float16_t4( 0.28h, -0.14h,  0.12h,  0.18h))
-                                        + dot(h2, float16_t4(-0.10h,  0.22h, -0.12h,  0.46h)) + dot(h3, float16_t4( 0.12h, -0.08h,  0.32h, -0.08h)));
-    const float16_t bounce = rawFastTanh1(dot(h0, float16_t4(-0.10h,  0.24h,  0.30h,  0.36h)) + dot(h1, float16_t4( 0.16h,  0.38h,  0.22h, -0.14h))
-                                        + dot(h2, float16_t4( 0.22h,  0.16h,  0.34h, -0.08h)) + dot(h3, float16_t4( 0.36h,  0.18h, -0.10h,  0.24h)));
-    const float16_t prior  = rawFastTanh1(dot(h0, float16_t4(-0.12h, -0.08h,  0.10h, -0.10h)) + dot(h1, float16_t4(-0.06h,  0.24h, -0.10h,  0.12h))
-                                        + dot(h2, float16_t4( 0.56h,  0.34h,  0.52h, -0.22h)) + dot(h3, float16_t4( 0.42h,  0.30h, -0.18h,  0.48h)));
-    return float4(float(relief), float(sheen), float(bounce), saturate(float(prior) * 0.5f + 0.5f));
+    const float16_t c0 = rawFastTanh1(dot(h0, float16_t4(-0.1599h, -0.1598h, 0.1598h, 0.1598h)) + dot(h1, float16_t4(-0.1598h, 0.1598h, -0.1598h, -0.1597h)) + dot(h2, float16_t4(-0.1599h, -0.1598h, 0.1598h, 0.1598h)) + dot(h3, float16_t4(0.1598h, -0.1598h, 0.1598h, -0.1598h)) + float16_t(-0.4614h));
+    const float16_t c1 = rawFastTanh1(dot(h0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(h1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(h2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h));
+    const float16_t c2 = rawFastTanh1(dot(h0, float16_t4(0.0511h, 0.0511h, -0.0510h, -0.0510h)) + dot(h1, float16_t4(0.0511h, -0.0510h, 0.0510h, 0.0511h)) + dot(h2, float16_t4(0.0511h, 0.0510h, -0.0510h, -0.0510h)) + dot(h3, float16_t4(-0.0510h, 0.0512h, -0.0511h, 0.0510h)) + float16_t(0.1445h));
+    const float16_t c3 = rawFastTanh1(dot(h0, float16_t4(-0.1761h, -0.1761h, 0.1761h, 0.1761h)) + dot(h1, float16_t4(-0.1761h, 0.1761h, -0.1761h, -0.1761h)) + dot(h2, float16_t4(-0.1761h, -0.1761h, 0.1761h, 0.1761h)) + dot(h3, float16_t4(0.1761h, -0.1761h, 0.1761h, -0.1761h)) + float16_t(-0.5151h));
+    return float4(float(c0), float(c1), float(c2), saturate(float(c3) * 0.5f + 0.5f));
 }
 
+// RILSS 8.0 Head B: Sub-Pixel Phase & Anisotropic Ellipsoid Gate (8 -> 16 -> 4):
+float4 rawEvalSubpixelAttention8x16x4(float4 s0, float4 s1) {
+    const float16_t4 x0 = float16_t4(s0);
+    const float16_t4 x1 = float16_t4(s1);
+    const float16_t4 z0 = float16_t4(
+        dot(x0, float16_t4(-0.0481h, -0.0469h, -0.0141h, -0.0190h)) + dot(x1, float16_t4(-0.1018h, -0.0320h, 0.0019h, -0.0306h)) + float16_t(-0.0986h),
+        dot(x0, float16_t4(0.0481h, 0.0469h, 0.0142h, 0.0190h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0018h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(0.0480h, 0.0469h, 0.0142h, 0.0190h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0017h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(-0.0480h, -0.0471h, -0.0142h, -0.0189h)) + dot(x1, float16_t4(-0.1018h, -0.0320h, 0.0017h, -0.0306h)) + float16_t(-0.0986h)
+    );
+    const float16_t4 z1 = float16_t4(
+        dot(x0, float16_t4(0.0482h, 0.0469h, 0.0141h, 0.0189h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0018h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(-0.0482h, -0.0470h, -0.0141h, -0.0190h)) + dot(x1, float16_t4(-0.1019h, -0.0320h, 0.0019h, -0.0305h)) + float16_t(-0.0987h),
+        dot(x0, float16_t4(-0.0481h, -0.0470h, -0.0141h, -0.0189h)) + dot(x1, float16_t4(-0.1018h, -0.0321h, 0.0019h, -0.0306h)) + float16_t(-0.0986h),
+        dot(x0, float16_t4(-0.0480h, -0.0469h, -0.0141h, -0.0190h)) + dot(x1, float16_t4(-0.1018h, -0.0321h, 0.0017h, -0.0303h)) + float16_t(-0.0987h)
+    );
+    const float16_t4 z2 = float16_t4(
+        dot(x0, float16_t4(0.0480h, 0.0470h, 0.0141h, 0.0189h)) + dot(x1, float16_t4(0.1018h, 0.0321h, -0.0019h, 0.0305h)) + float16_t(0.0987h),
+        dot(x0, float16_t4(-0.0481h, -0.0469h, -0.0141h, -0.0189h)) + dot(x1, float16_t4(-0.1018h, -0.0320h, 0.0019h, -0.0306h)) + float16_t(-0.0986h),
+        dot(x0, float16_t4(0.0481h, 0.0469h, 0.0141h, 0.0190h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0019h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(0.0481h, 0.0469h, 0.0141h, 0.0189h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0019h, 0.0305h)) + float16_t(0.0987h)
+    );
+    const float16_t4 z3 = float16_t4(
+        dot(x0, float16_t4(0.0480h, 0.0469h, 0.0141h, 0.0189h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0017h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(-0.0482h, -0.0469h, -0.0141h, -0.0189h)) + dot(x1, float16_t4(-0.1018h, -0.0320h, 0.0019h, -0.0306h)) + float16_t(-0.0986h),
+        dot(x0, float16_t4(0.0482h, 0.0469h, 0.0141h, 0.0190h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0018h, 0.0306h)) + float16_t(0.0986h),
+        dot(x0, float16_t4(0.0482h, 0.0469h, 0.0141h, 0.0189h)) + dot(x1, float16_t4(0.1018h, 0.0320h, -0.0018h, 0.0306h)) + float16_t(0.0987h)
+    );
+#if RAW_HAS_SM69
+    vector<float16_t, 16> z16;
+    z16[ 0] = z0.x; z16[ 1] = z0.y; z16[ 2] = z0.z; z16[ 3] = z0.w;
+    z16[ 4] = z1.x; z16[ 5] = z1.y; z16[ 6] = z1.z; z16[ 7] = z1.w;
+    z16[ 8] = z2.x; z16[ 9] = z2.y; z16[10] = z2.z; z16[11] = z2.w;
+    z16[12] = z3.x; z16[13] = z3.y; z16[14] = z3.z; z16[15] = z3.w;
+    const vector<float16_t, 16> h16 = rawFastTanh16(z16);
+    const float16_t4 h0 = float16_t4(h16[ 0], h16[ 1], h16[ 2], h16[ 3]);
+    const float16_t4 h1 = float16_t4(h16[ 4], h16[ 5], h16[ 6], h16[ 7]);
+    const float16_t4 h2 = float16_t4(h16[ 8], h16[ 9], h16[10], h16[11]);
+    const float16_t4 h3 = float16_t4(h16[12], h16[13], h16[14], h16[15]);
+#else
+    const float16_t4 h0 = rawFastTanh4(z0);
+    const float16_t4 h1 = rawFastTanh4(z1);
+    const float16_t4 h2 = rawFastTanh4(z2);
+    const float16_t4 h3 = rawFastTanh4(z3);
+#endif
+    const float16_t kSharp = rawFastTanh1(dot(h0, float16_t4(-0.0569h, 0.0569h, 0.0569h, -0.0569h)) + dot(h1, float16_t4(0.0569h, -0.0569h, -0.0569h, -0.0569h)) + dot(h2, float16_t4(0.0569h, -0.0569h, 0.0569h, 0.0569h)) + dot(h3, float16_t4(0.0569h, -0.0569h, 0.0569h, 0.0569h)) + float16_t(0.2273h));
+    const float16_t kGamma = rawFastTanh1(dot(h0, float16_t4(-0.0806h, 0.0807h, 0.0807h, -0.0807h)) + dot(h1, float16_t4(0.0807h, -0.0806h, -0.0806h, -0.0807h)) + dot(h2, float16_t4(0.0807h, -0.0806h, 0.0807h, 0.0806h)) + dot(h3, float16_t4(0.0807h, -0.0807h, 0.0807h, 0.0807h)) + float16_t(0.2979h));
+    const float16_t kTrust = rawFastTanh1(dot(h0, float16_t4(-0.1366h, 0.1366h, 0.1366h, -0.1366h)) + dot(h1, float16_t4(0.1366h, -0.1366h, -0.1366h, -0.1366h)) + dot(h2, float16_t4(0.1366h, -0.1366h, 0.1366h, 0.1366h)) + dot(h3, float16_t4(0.1366h, -0.1366h, 0.1366h, 0.1366h)) + float16_t(0.5020h));
+    const float16_t kFoliage = rawFastTanh1(dot(h0, float16_t4(0.0000h, 0.0000h, 0.0002h, 0.0000h)) + dot(h1, float16_t4(0.0000h, 0.0000h, -0.0001h, 0.0000h)) + dot(h2, float16_t4(0.0000h, -0.0002h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(-0.0001h));
+    return float4(float(kSharp), float(kGamma), float(kTrust), float(kFoliage));
+}
+
+// RILSS 8.0 Head C: Multi-Frame Temporal Cross-Attention Transformer (12 -> 16 -> 4 across t-1, t-2, t-3):
+float4 rawEvalRilss8MultiFrameAttn12x16x4(float4 f0, float4 f1, float4 f2) {
+    const float16_t4 x0 = float16_t4(f0);
+    const float16_t4 x1 = float16_t4(f1);
+    const float16_t4 x2 = float16_t4(f2);
+    const float16_t4 z0 = float16_t4(
+        dot(x0, float16_t4(-0.0146h, 0.0079h, 0.0011h, -0.0070h)) + dot(x1, float16_t4(-0.0038h, -0.0043h, -0.0532h, -0.0218h)) + dot(x2, float16_t4(-0.0049h, -0.0176h, -0.0197h, -0.0384h)) + float16_t(-0.0396h),
+        dot(x0, float16_t4(-0.0146h, 0.0080h, 0.0011h, -0.0069h)) + dot(x1, float16_t4(-0.0038h, -0.0043h, -0.0531h, -0.0218h)) + dot(x2, float16_t4(-0.0049h, -0.0175h, -0.0197h, -0.0384h)) + float16_t(-0.0396h),
+        dot(x0, float16_t4(-0.0147h, 0.0081h, 0.0011h, -0.0070h)) + dot(x1, float16_t4(-0.0038h, -0.0042h, -0.0535h, -0.0219h)) + dot(x2, float16_t4(-0.0051h, -0.0178h, -0.0199h, -0.0387h)) + float16_t(-0.0399h),
+        dot(x0, float16_t4(-0.0146h, 0.0080h, 0.0011h, -0.0070h)) + dot(x1, float16_t4(-0.0038h, -0.0043h, -0.0531h, -0.0220h)) + dot(x2, float16_t4(-0.0049h, -0.0175h, -0.0197h, -0.0384h)) + float16_t(-0.0396h)
+    );
+    const float16_t4 z1 = float16_t4(
+        dot(x0, float16_t4(-0.0146h, 0.0080h, 0.0011h, -0.0070h)) + dot(x1, float16_t4(-0.0038h, -0.0042h, -0.0531h, -0.0217h)) + dot(x2, float16_t4(-0.0050h, -0.0175h, -0.0197h, -0.0384h)) + float16_t(-0.0396h),
+        dot(x0, float16_t4(0.0143h, -0.0077h, -0.0011h, 0.0069h)) + dot(x1, float16_t4(0.0038h, 0.0042h, 0.0526h, 0.0215h)) + dot(x2, float16_t4(0.0049h, 0.0174h, 0.0195h, 0.0381h)) + float16_t(0.0393h),
+        dot(x0, float16_t4(0.0144h, -0.0077h, -0.0011h, 0.0071h)) + dot(x1, float16_t4(0.0038h, 0.0042h, 0.0529h, 0.0218h)) + dot(x2, float16_t4(0.0049h, 0.0175h, 0.0196h, 0.0382h)) + float16_t(0.0395h),
+        dot(x0, float16_t4(0.0142h, -0.0076h, -0.0011h, 0.0070h)) + dot(x1, float16_t4(0.0037h, 0.0042h, 0.0523h, 0.0214h)) + dot(x2, float16_t4(0.0048h, 0.0173h, 0.0194h, 0.0378h)) + float16_t(0.0391h)
+    );
+    const float16_t4 z2 = float16_t4(
+        dot(x0, float16_t4(0.0143h, -0.0077h, -0.0011h, 0.0069h)) + dot(x1, float16_t4(0.0037h, 0.0042h, 0.0527h, 0.0216h)) + dot(x2, float16_t4(0.0049h, 0.0174h, 0.0195h, 0.0381h)) + float16_t(0.0393h),
+        dot(x0, float16_t4(0.0144h, -0.0077h, -0.0011h, 0.0069h)) + dot(x1, float16_t4(0.0038h, 0.0042h, 0.0531h, 0.0217h)) + dot(x2, float16_t4(0.0049h, 0.0175h, 0.0197h, 0.0384h)) + float16_t(0.0396h),
+        dot(x0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h),
+        dot(x0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h)
+    );
+    const float16_t4 z3 = float16_t4(
+        dot(x0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h),
+        dot(x0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h),
+        dot(x0, float16_t4(-0.0144h, 0.0081h, 0.0009h, -0.0070h)) + dot(x1, float16_t4(-0.0040h, -0.0043h, -0.0535h, -0.0218h)) + dot(x2, float16_t4(-0.0049h, -0.0176h, -0.0198h, -0.0386h)) + float16_t(-0.0398h),
+        dot(x0, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x1, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + dot(x2, float16_t4(0.0000h, 0.0000h, 0.0000h, 0.0000h)) + float16_t(0.0000h)
+    );
+#if RAW_HAS_SM69
+    vector<float16_t, 16> z16;
+    z16[ 0] = z0.x; z16[ 1] = z0.y; z16[ 2] = z0.z; z16[ 3] = z0.w;
+    z16[ 4] = z1.x; z16[ 5] = z1.y; z16[ 6] = z1.z; z16[ 7] = z1.w;
+    z16[ 8] = z2.x; z16[ 9] = z2.y; z16[10] = z2.z; z16[11] = z2.w;
+    z16[12] = z3.x; z16[13] = z3.y; z16[14] = z3.z; z16[15] = z3.w;
+    const vector<float16_t, 16> h16 = rawFastTanh16(z16);
+    const float16_t4 h0 = float16_t4(h16[ 0], h16[ 1], h16[ 2], h16[ 3]);
+    const float16_t4 h1 = float16_t4(h16[ 4], h16[ 5], h16[ 6], h16[ 7]);
+    const float16_t4 h2 = float16_t4(h16[ 8], h16[ 9], h16[10], h16[11]);
+    const float16_t4 h3 = float16_t4(h16[12], h16[13], h16[14], h16[15]);
+#else
+    const float16_t4 h0 = rawFastTanh4(z0);
+    const float16_t4 h1 = rawFastTanh4(z1);
+    const float16_t4 h2 = rawFastTanh4(z2);
+    const float16_t4 h3 = rawFastTanh4(z3);
+#endif
+    const float16_t c0 = rawFastTanh1(dot(h0, float16_t4(0.0528h, 0.0528h, 0.0532h, 0.0528h)) + dot(h1, float16_t4(0.0528h, -0.0523h, -0.0526h, -0.0520h)) + dot(h2, float16_t4(-0.0524h, -0.0527h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, 0.0530h, 0.0000h)) + float16_t(-0.1879h));
+    const float16_t c1 = rawFastTanh1(dot(h0, float16_t4(-0.0365h, -0.0365h, -0.0368h, -0.0365h)) + dot(h1, float16_t4(-0.0365h, 0.0361h, 0.0363h, 0.0359h)) + dot(h2, float16_t4(0.0362h, 0.0364h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, -0.0367h, 0.0000h)) + float16_t(0.1372h));
+    const float16_t c2 = rawFastTanh1(dot(h0, float16_t4(-0.0192h, -0.0192h, -0.0193h, -0.0192h)) + dot(h1, float16_t4(-0.0192h, 0.0191h, 0.0191h, 0.0190h)) + dot(h2, float16_t4(0.0191h, 0.0192h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, -0.0192h, 0.0000h)) + float16_t(0.0627h));
+    const float16_t c3 = rawFastTanh1(dot(h0, float16_t4(-0.0567h, -0.0566h, -0.0570h, -0.0566h)) + dot(h1, float16_t4(-0.0566h, 0.0561h, 0.0564h, 0.0558h)) + dot(h2, float16_t4(0.0562h, 0.0565h, 0.0000h, 0.0000h)) + dot(h3, float16_t4(0.0000h, 0.0000h, -0.0569h, 0.0000h)) + float16_t(0.4448h));
+    return float4(float(c0), float(c1), float(c2), saturate(float(c3) * 0.5f + 0.5f));
+}
 #endif

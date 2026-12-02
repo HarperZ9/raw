@@ -1,15 +1,23 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 from PIL import Image
 
 EYES = Path(__file__).resolve().parents[1]
-ROOT = Path(__file__).resolve().parents[6]
-GPU_VALIDATOR_SRC = ROOT / "public" / "gpu-trace-validator" / "src"
-TRACE_PASS = ROOT / "public" / "gpu-trace-validator" / "tests" / "fixtures" / "trace_pass.json"
+ROOT = next((p for p in Path(__file__).resolve().parents if (p / 'CMakeLists.txt').is_file()), Path(__file__).resolve().parents[3])
+_GV_ENV = os.environ.get("GPU_TRACE_VALIDATOR_DIR")
+if _GV_ENV:
+    _GV_BASE = Path(_GV_ENV)
+elif (ROOT / "public" / "gpu-trace-validator").is_dir():
+    _GV_BASE = ROOT / "public" / "gpu-trace-validator"
+else:
+    _GV_BASE = ROOT.parent / "gpu-trace-validator"
+GPU_VALIDATOR_SRC = _GV_BASE / "src"
+TRACE_PASS = _GV_BASE / "tests" / "fixtures" / "trace_pass.json"
 
 sys.path.insert(0, str(EYES))
 

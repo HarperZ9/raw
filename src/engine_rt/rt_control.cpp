@@ -1,3 +1,7 @@
+#include "RawApexV60LiveCameraAndDodge.h"
+#include "RawApexV70WeaponTrailAndArcs.h"
+#include "RawApexV49CameraAndLss7.h"
+#include "RawApexV50LockOnLocoAndRilss8.h"
 // Engine control: settings, the go-file protocol and frame time. Original work, MIT.
 #include "rt_control.h"
 #include "rt_version.h"
@@ -381,6 +385,56 @@ void Step(ID3D11DeviceContext* ctx, IDXGISwapChain* sc) {
             Result(MemoryGuardsStatsJson());
         } else if (op == "softbody") {
             Result(SoftBodyStatsJson());
+        } else if (op == "hit_impulse") {
+            Result(TriggerSoftBodyHitImpulseCmd(a, b));
+        } else if (op == "weighted_attack") {
+            Result(TriggerWeightedAttackCmd(a, b));
+        } else if (op == "locomotion_demo") {
+            Result(TriggerLocomotionDemoCmd(a, b));
+        } else if (op == "cast_spell") {
+            Result(TriggerSpellPhysicsCmd(a, b));
+        } else if (op == "apex_sim") {
+            Result(TriggerApexSimCmd(a, b));
+        } else if (op == "play_action") {
+            Result(TriggerPlayActionCmd(a, b));
+        } else if (op == "dodge") {
+            const bool roll = (a == "roll" || b == "roll");
+            const float dx = (a == "left") ? -1.0f : ((a == "right") ? 1.0f : 0.0f);
+            const float dy = (a == "forward") ? 1.0f : ((a == "left" || a == "right") ? 0.0f : -1.0f);
+            raw::v60::TriggerDirectionalDodgeV60(dx, dy, roll);
+            Result(roll ? "dodge:roll" : "dodge:step");
+        } else if (op == "parry" || op == "riposte") {
+            const auto r = raw::v60::TriggerLiveParryOrRiposteV60(op == "riposte", raw::v50::GlobalLockOnDirector().lockedHandle.load());
+            raw::v70::EnsureLiveWinMmAudioStreamV70();
+            raw::v70::SpatialAudioEventV70 ev{};
+            ev.kind = (op == "riposte") ? raw::v70::CombatAudioEventKind::RiposteCounter : raw::v70::CombatAudioEventKind::SteelParryClash;
+            ev.f1Hz = 780.0f; ev.impactEnergy01 = (op == "riposte") ? 1.25f : 1.05f; ev.azimuthRad = -0.22f; ev.distanceM = 1.8f; ev.vaultReverb01 = 0.48f;
+            raw::v70::GlobalFdn8AudioV70().Trigger(ev);
+            const float cw[3] = {raw::v60::GlobalV60Director().liveClashX.load(), raw::v60::GlobalV60Director().liveClashY.load(), raw::v60::GlobalV60Director().liveClashZ.load()};
+            raw::v70::TriggerElementalCleaveArcV70(cw, raw::v60::GlobalV60Director().liveClashYaw.load(), 88.0f, -1, 0.48f);
+            Result(r);
+        } else if (op == "poise_strike") {
+            const auto r = raw::v60::ApplyWeaponPoiseStrikeV60(raw::v50::GlobalLockOnDirector().lockedHandle.load(), 4.8f, 9.5f, a != "light", false);
+            const bool brk = r.find("\"broken\":true") != std::string::npos;
+            raw::v70::EnsureLiveWinMmAudioStreamV70();
+            raw::v70::SpatialAudioEventV70 ev{};
+            ev.kind = brk ? raw::v70::CombatAudioEventKind::PoiseBreakShatter : raw::v70::CombatAudioEventKind::PoiseHeavyHit;
+            ev.f1Hz = 520.0f; ev.impactEnergy01 = brk ? 1.30f : 0.95f; ev.posture01 = 1.0f - raw::v60::GlobalV60Director().lockedPoiseHealth01.load();
+            ev.azimuthRad = 0.28f; ev.distanceM = 2.1f; ev.vaultReverb01 = 0.55f;
+            raw::v70::GlobalFdn8AudioV70().Trigger(ev);
+            Result(r);
+        } else if (op == "weapon_arc") {
+            int32_t el = (a == "steel") ? 0 : (a == "fire") ? 1 : (a == "frost") ? 2 : (a == "shock") ? 3 : ((raw::v70::GlobalTrailDirectorV70().activeElem.load() + 1) & 3);
+            const float cw[3] = {raw::v60::GlobalV60Director().liveClashX.load(), raw::v60::GlobalV60Director().liveClashY.load(), raw::v60::GlobalV60Director().liveClashZ.load()};
+            raw::v70::TriggerElementalCleaveArcV70(cw, raw::v60::GlobalV60Director().liveClashYaw.load(), 98.0f, el, 0.52f);
+            Result(raw::v70::GetAudioAndTrailStatusJsonV70());
+        } else if (op == "v70_status") {
+            Result(raw::v70::GetAudioAndTrailStatusJsonV70());
+        } else if (op == "upscale_4k") {
+            raw::v60::GlobalV60Director().upscale4kEnabled.store(a != "off" && a != "0");
+            Result(std::string("upscale_4k=") + (raw::v60::GlobalV60Director().upscale4kEnabled.load() ? "on" : "off"));
+        } else if (op == "lock_on") {
+            Result(raw::v50::ExecuteLockOnCommand(g_img ? g_img->base : nullptr, a));
         } else if (op == "grids") {
             // grids [n]: the loaded grid's array, or a new length while in an interior (rt_grids.h)
             Result(GridsCommand(*g_img, *g_refs, a));
@@ -479,6 +533,18 @@ void ControlOnPresent(ID3D11DeviceContext* ctx, IDXGISwapChain* sc) {
             }
         }
     }
+    if (raw::v50::GlobalLockOnDirector().enabled.load(std::memory_order_relaxed) && g_img && g_img->base && !IsMenuPausedOrModal()) {
+        const bool sweepMoving = g_camSweep.active && (std::fabs(g_camSweep.dFwdUnitsPerFrame) > 0.25f);
+        const auto rep50 = raw::v50::SehStepThirdPersonLockOnFramingV50(g_img->base, 1.0f / 60.0f, sweepMoving);
+        raw::v60::SehStepCameraDodgeAndPoiseV60(g_img->base, 1.0f / 60.0f);
+        { const float fc[3] = {raw::v60::GlobalV60Director().liveClashX.load(), raw::v60::GlobalV60Director().liveClashY.load(), raw::v60::GlobalV60Director().liveClashZ.load()};
+          raw::v70::StepWeaponTrailDirectorV70(1.0f / 60.0f, fc, raw::v60::GlobalV60Director().liveClashYaw.load()); }
+        if (!g_camSweep.active && std::fabs(rep50.turnStepRad) > 1.0e-3f) {
+            (void)ApplyCameraSweepStep(rep50.turnStepRad, 0.0f, 0.0f);
+        }
+    } else if (raw::v49::GlobalCombatOrbit().enabled.load(std::memory_order_relaxed) && g_img && g_img->base && !IsMenuPausedOrModal()) {
+        raw::v49::SehForceThirdPersonCombatOrbit(g_img->base, g_camSweep.active);
+    }
     if (g_camSweep.active && g_camSweep.framesRemaining > 0u) {
         const bool applied = ApplyCameraSweepStep(g_camSweep.dYawRadPerFrame,
                                                   g_camSweep.dPitchRadPerFrame,
@@ -497,3 +563,8 @@ void ControlOnPresent(ID3D11DeviceContext* ctx, IDXGISwapChain* sc) {
 void ControlSetProxy(SB::Proxy::ProxyInterface* proxy) { g_proxy = proxy; }
 
 }  // namespace raw::rt
+
+extern "C" __declspec(dllexport) int RAW_GetWeaponTrailSlots(float* out32) { return raw::v70::FillWeaponTrailUniformSlotsV70(out32); }
+extern "C" __declspec(dllexport) int RAW_GetParrySparkState(float* out8) { return raw::v60::FillParrySparkUniformsV60(out8); }
+extern "C" __declspec(dllexport) int RAW_GetLockOnHudState(float* out8) { return raw::v60::FillLockOnHudUniformsV60(out8); }
+extern "C" __declspec(dllexport) int RAW_GetUpscale4kState() { return raw::v60::GlobalV60Director().upscale4kEnabled.load() ? 1 : 0; }

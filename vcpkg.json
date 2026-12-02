@@ -1,18 +1,23 @@
 {
     "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
     "name": "raw",
-    "version-semver": "3.0.0",
-    "description": "RAW — Rendering Advancement Workshop (rendering + verification engine; seed of a native two-way simulator)",
+    "version-semver": "7.1.0",
+    "description": "RAW: DirectX 12 translation layer, Creation Engine runtime, and hybrid ray-tracing renderer for Skyrim SE",
     "license": "MIT",
     "dependencies": [
         "commonlibsse-ng",
         {
             "name": "imgui",
-            "features": ["dx11-binding", "win32-binding"]
+            "features": [
+                "dx11-binding",
+                "win32-binding"
+            ]
         },
         {
             "name": "rmlui",
-            "features": ["freetype"]
+            "features": [
+                "freetype"
+            ]
         },
         "freetype"
     ],

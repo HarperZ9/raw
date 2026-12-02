@@ -5,7 +5,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STR
 
 project(
     RAW
-    VERSION 1.0.0
+    VERSION 7.1.0
     DESCRIPTION "Rendering Advancement Workshop"
     LANGUAGES CXX
 )
@@ -35,7 +35,7 @@ find_package(RmlUi CONFIG REQUIRED)
 find_package(Freetype REQUIRED)
 
 # ============================================================================
-# RAW — Rendering Advancement Workshop
+# RAW: Rendering Advancement Workshop
 # Clean rendering infrastructure + effects from published papers.
 # ============================================================================
 
@@ -102,7 +102,7 @@ add_commonlibsse_plugin(
         src/core/ColorPipeline.cpp
 
         # ══════════════════════════════════════════════════════════════
-        # DISABLED — untested renderers removed from build.
+        # DISABLED: untested renderers removed from build.
         # Source files remain on disk. Re-enable one at a time as each
         # is polished to production quality.
         # ══════════════════════════════════════════════════════════════
@@ -153,7 +153,7 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE
 endif() # RAW_BUILD_PLUGIN
 
 # ============================================================================
-# d3d11.dll — RAW D3D11 Proxy
+# d3d11.dll: RAW D3D11 Proxy
 # ============================================================================
 
 enable_language(ASM_MASM)
@@ -198,7 +198,7 @@ target_compile_definitions(d3d11_proxy PRIVATE
 
 target_link_libraries(d3d11_proxy PRIVATE windowscodecs ole32)
 
-# Binding ledger (eyes substrate #1) — added 2026-06-05
+# Binding ledger (eyes substrate #1): added 2026-06-05
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/BindingLedger.cpp)
 
 # Frame-buffer inventory: every target the game writes in one frame (docs/FRAME_BUFFERS.md)
@@ -206,10 +206,10 @@ target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/FrameLedger.cpp src/d3d11_pro
     src/d3d11_proxy/FrameLedgerDump.cpp)
 
 if(RAW_BUILD_PLUGIN)
-# Live bridge (coherence membrane Tier 0.1) — was added as a file but never built
+# Live bridge (coherence membrane Tier 0.1): was added as a file but never built
 target_sources(RAW PRIVATE src/core/LiveBridge.cpp)
 
-# Build-freshness oracle (coherence membrane Tier 3.5) — source-hash manifest each build
+# Build-freshness oracle (coherence membrane Tier 3.5): source-hash manifest each build
 add_custom_command(TARGET RAW POST_BUILD
     COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/tools/eyes/build_stamp.py" write
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/eyes/build_manifest.json"

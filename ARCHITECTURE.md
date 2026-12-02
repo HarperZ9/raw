@@ -1,205 +1,168 @@
 # RAW Architecture Reference
 
-Copyright (c) 2026 Zain D. Harper (papacr0w). All rights reserved.
+Technical reference for **RAW: Rendering Advancement Workshop** (`HarperZ9/raw`) and its `RawBridge` (`0x52415732`) binary interface with [**The Playground (`HarperZ9/superframe`)**](https://github.com/HarperZ9/superframe).
 
----
+By Zain Dana Harper.
 
-## Skyrim Engine Fundamentals
+## 1. Skyrim Engine Fundamentals
 
 ### Depth Convention
-- Skyrim SE uses **standard D3D11 depth**: near=0, far=1
-- HiZ CSCopy converts to **reversed-Z**: `1.0 - depth`
-- All effect shaders receive reversed-Z from HiZ
-- LinearDepth (t31) gives view-space Z in game units
+- Skyrim SE renders **standard D3D11 depth**: `near = 0.0`, `far = 1.0`.
+- `HiZPyramid` (`CSCopy`) converts depth immediately to **reversed-Z**: `reversed_z = 1.0-depth`.
+- Every RAW effect shader reads reversed-Z from `HiZPyramid` (`t19`) or view-space linear depth in game units from `SharedGPUResources` (`t31`).
 
-### Render Phase Order
-```
-Unknown(0) → DepthPrepass(1) → ShadowMap(2) → GeometryMain(3)
-→ Decals(4) → Sky(5) → AlphaBlend(6) → PostProcess(7) → UI(8)
+### 9-Phase Render Order (`RenderPhaseDetector`)
+`d3d11_proxy` classifies Skyrim SE's frame into nine deterministic stages via DSV-unbind and render-target transitions:
+
+```text
+Unknown(0) -> DepthPrepass(1) -> ShadowMap(2) -> GeometryMain(3)
+-> Decals(4) -> Sky(5) -> AlphaBlend(6) -> PostProcess(7) -> UI(8)
 ```
 
 ### Projection Matrix (Row-Major)
-```
-[0]  = 1 / (aspect * tan(fov/2))
-[5]  = 1 / tan(fov/2)
+```text
+[0]  = 1 / (aspect * tan(fov / 2))
+[5]  = 1 / tan(fov / 2)
 [10] = f / (f-n)
-[11] = -(n*f) / (f-n)
+[11] = -(n * f) / (f-n)
 [14] = 1.0
 ```
 
-### Key Constants
-```
-near  = 15.0       (~21 cm)
-far   = 353840.0   (~5 km)
-gamma = 1.6        (Skyrim's gamma, not 2.2)
+### World Scale & Display Constants
+```text
+near  = 15.0        (~21 cm)
+far   = 353840.0    (~5 km)
+gamma = 1.6         (Creation Engine legacy curve prior to linear ColorPipeline)
 1 unit ~ 1.43 cm
 ```
 
----
+## 2. Mid-Frame Dispatch Lifecycle (`PhaseDispatcher`)
 
-## Mid-Frame Dispatch
+1. `PhaseDispatcher::OnPhaseChange` fires synchronously from the `d3d11.dll` proxy callback on phase transition (`PostGeometry` after `GeometryMain`, and `PreUI` before `UI`).
+2. `SceneMatrices::UpdateFromNiCamera()` extracts live view, projection, inverse matrices, and previous-frame transforms directly from `NiCamera`.
+3. `D3D11StateBackup` snapshots the complete pipeline state (`OM`, `RS`, `IA`, `VS`, `PS` + constant buffers, `CS` + UAVs/SRVs).
+4. `OM` render targets and depth-stencil views are unbound cleanly to prevent D3D11 SRV/DSV read-write hazards.
+5. `RenderPipeline::ExecuteStage` dispatches all registered compute and fullscreen passes for that stage and updates GPU profiler timestamps.
+6. `D3D11StateBackup` restores the exact game pipeline state before returning control to the engine (`PrePresent` fallback remains toggleable via `F7`).
 
-1. PhaseDispatcher::OnPhaseChange fires from proxy callback
-2. SceneMatrices::UpdateFromNiCamera() reads live camera
-3. D3D11StateBackup saves full pipeline state (OM, RS, IA, VS, PS+CBs, CS)
-4. OM targets unbound (prevents SRV/DSV hazard)
-5. RenderPipeline::ExecuteStage runs all registered passes
-6. State backup restored
+## 3. Mandatory Invariants for Effect Shaders
 
----
+### Rule 1: Read Depth Strictly Through `HiZPyramid`
+Never bind the game's live DSV texture directly inside an effect pass. Always bind `HiZPyramid` (`t19`) or linearized depth (`t31`):
 
-## Rules for Effect Shaders
-
-### Depth Reading
-NEVER read game depth directly. Always read from HiZ (reversed-Z):
 ```cpp
 auto& hiz = HiZPyramid::Get();
-if (hiz.IsInitialized() && hiz.GetSRV())
+if (hiz.IsInitialized() && hiz.GetSRV()) {
     depthSRV = hiz.GetSRV();
+}
 ```
 
-### RT Format Guard
-Any effect writing to ctx.gameSceneRTV MUST check the format first.
-The phase detector sometimes fires on non-scene RTs (R8G8_UNORM temp textures).
+### Rule 2: Render-Target Format Guard
+Any pass writing to `ctx.gameSceneRTV` must verify the RTV format before dispatch. Auxiliary engine passes occasionally bind temporary `R8G8_UNORM` targets during phase transitions.
 
-### NDC to Pixel Conversion
+### Rule 3: World-Radius to Screen-Pixel Projection
 ```hlsl
-// ProjMatrix[0][0] gives NDC. Multiply by half screen width for pixels:
+// Proj[0][0] maps view-space X/Z into NDC; multiply by half screen width for pixels:
 float pixelRadius = worldRadius * Proj[0][0] / viewZ * float(ScreenDims.x) * 0.5;
 ```
 
-### Scene Color Copy
-CopyResource requires identical format+dimensions. Use lazy format matching:
-check scene RT format at runtime, recreate copy texture on mismatch.
+### Rule 4: Lazy Format Matching on Scene Color Copies
+`ID3D11DeviceContext::CopyResource` requires identical dimensions and DXGI format. Inspect the live scene RT descriptor each frame and recreate the scratch copy texture lazily if resolution or HDR format changes.
 
-### Temporal Accumulation
-- Clear history with ClearUnorderedAccessViewFloat (not ClearRenderTargetView)
-- Skip history for first 3 frames (FrameIndex < 3)
-- Temporal alpha 0.15-0.25 for acceptable convergence
+### Rule 5: Temporal History Initialization & Convergence
+- Clear temporal UAV histories with `ClearUnorderedAccessViewFloat` rather than `ClearRenderTargetView`.
+- Bypass temporal history blend on the first three frames (`FrameIndex < 3`) after cell load or resolution reset.
+- Keep exponential moving-average blend factors inside `0.15` to `0.25` paired with motion-vector neighborhood clamping.
 
-### Sky Pixels at PostGeometry
-Sky hasn't rendered yet. Effects writing to scene RTV must skip sky pixels
-(depth < 0.0001 in reversed-Z) to prevent darkening the sky.
+### Rule 6: `PostGeometry` Sky-Pixel Guard
+At `PostGeometry`, `Sky(5)` has not executed yet. Any pass compositing into the scene RTV at `PostGeometry` must skip sky pixels (`reversed_z < 0.0001`) so sky dome radiance stays unattenuated.
 
----
+## 4. Shared SRV Slot Map (`t17` to `t38`)
 
-## SRV Slot Allocation
+`SRVInjector` reserves high-register SRV slots (`t17..t38`) so game material bindings (`t0..t16`) never collide with RAW buffers:
 
-```
-t17  LuminanceHistogram
-t18  LUTManager
-t19  HiZPyramid (reversed-Z depth pyramid)
-t20  GTAORenderer (AO output)
-t21  ClusteredLighting (cluster grid)
-t22  TAAManager (temporal history)
-t23  [available]
-t24  [available]
-t25  MaterialClassifier (material IDs)
-t26  SSGIRenderer (GI output)
-t27  SSRRenderer (reflections)
-t28  ContactShadowRenderer (shadow mask)
-t29  SkylightingRenderer (sky visibility)
-t30  SharedGPUResources (blue noise)
-t31  SharedGPUResources (linearized depth)
-t32  IndirectSpecularRenderer (specular GI)
-t33  VolumetricLightingRenderer (scatter + transmittance)
-t34  DynamicCubemapRenderer (environment cubemap)
-t35  ClusteredLighting (light buffer)
-t36  ClusteredLighting (light index list)
-t37  VolumetricClouds (cloud scatter + transmittance)
-t38  AtmosphereRenderer (celestial bodies)
+```text
+t17  LuminanceHistogram        (256-bin GPU exposure histogram)
+t18  LUTManager                (3D colour grading LUTs)
+t19  HiZPyramid                (reversed-Z hierarchical depth mip chain)
+t20  GTAORenderer              (visibility-bitmask ambient occlusion)
+t21  ClusteredLighting         (16x16x32 froxel cluster grid)
+t22  TAAManager                (temporal anti-aliasing history)
+t23  [reserved / Mod SDK]
+t24  [reserved / Mod SDK]
+t25  MaterialClassifier        (per-pixel material classification ID)
+t26  SSGIRenderer              (screen-space diffuse GI)
+t27  SSRRenderer               (Hi-Z specular reflections)
+t28  ContactShadowRenderer     (screen-space contact shadow mask)
+t29  SkylightingRenderer       (hemisphere sky visibility)
+t30  SharedGPUResources        (spatiotemporal blue-noise array)
+t31  SharedGPUResources        (view-space linearized depth)
+t32  IndirectSpecularRenderer  (indirect specular bounce)
+t33  VolumetricLighting        (froxel in-scatter + transmittance)
+t34  DynamicCubemapRenderer    (captured environment cubemap)
+t35  ClusteredLighting         (punctual light descriptor buffer)
+t36  ClusteredLighting         (cluster light index list)
+t37  VolumetricClouds          (cloud ray-march scatter + transmittance)
+t38  AtmosphereRenderer        (transmittance + celestial radiance)
 ```
 
----
+## 5. Configuration, Selective Hot-Reload & Tonemapping
 
-## Features
+### `ConfigManager` (`Data/SKSE/Plugins/RAW/RAW.ini`)
+- Loads startup presets and per-pass parameters on plugin init.
+- Auto-saves changes with a 2-second debounce whenever parameters change in the `INSERT` ImGui debug GUI.
+- Built-in presets:
+  1. **Performance:** `GTAO` (2 directions, 4 steps) + Contact Shadows + Bloom + AgX.
+  2. **Quality:** `GTAO` (4 directions, 8 steps) + Contact Shadows + Skylighting + half-res `SSR` + Bloom + full `ColorPipeline`.
+  3. **Ultra:** `GTAO` (6 directions, 12 steps) + Contact Shadows + Skylighting + `SSR` + 4-pass `SSGI` + full `ColorPipeline`.
 
-### ConfigManager (RAW.ini)
-- Auto-saves 2 seconds after any change (debounced)
-- Loads on startup, applies to all systems
-- Path: `Data/SKSE/Plugins/RAW/RAW.ini`
+### `ShaderLoader` & `ShaderReload` (`F12` Live Loop)
+- Reads all 85 `.hlsl` and `.hlsli` files from `Data/SKSE/Plugins/RAW/Shaders/` using `D3D_COMPILE_STANDARD_FILE_INCLUDE`.
+- Pressing **`F12`** checks `last_write_time` stamps on disk, invalidates `ShaderCache` entries only for modified shaders, recompiles live, and either swaps the active shader pointer (green status) or preserves the prior working shader while displaying D3DCompiler line numbers on the ImGui error overlay.
 
-### ShaderLoader (hot-reload)
-- External `.hlsl` files override embedded strings
-- Path: `Data/SKSE/Plugins/RAW/Shaders/`
-- 85 shader files extracted, all editable without DLL recompilation
-- Press F12 to invalidate cache and re-read from disk
+### 12 Linear Tonemapping Operators (`ToneMapManager` + `ColorPipeline`)
+`AgX`, `AgX Punchy`, `ACES Fitted`, `ACES Narkowicz`, `PBR Neutral (Khronos)`, `Reinhard Extended`, `Hejl-Burgess`, `Uncharted 2`, `Lottes`, `Uchimura (Gran Turismo)`, `Tony McMapface`, and `Linear`.
 
-### Presets
-- Performance: AO (2 dirs/4 steps) + contact shadows only
-- Quality: AO (4/8) + shadows + skylighting + SSR
-- Ultra: Everything on (AO 6/12 + shadows + sky + SSR + SSGI)
+## 6. `RawBridge` (`0x52415732`) Interop ABI & `RAW DX12 v7.0+` Architecture
 
-### Tonemapping (12 operators)
-AgX, ACES Fitted, Reinhard Extended, Hejl-Burgess, ACES Narkowicz,
-AgX Punchy, PBR Neutral (Khronos), Uncharted 2, Lottes, Uchimura
-(Gran Turismo), Tony McMapface, Linear
+To eliminate architectural duplication between `HarperZ9/raw`, `HarperZ9/superframe` (`native/` and `native/bld/`), and `games/low-water/`, RAW shares the **240-byte `#[repr(C)]` `RawBridge` ABI** (`native/bld/hybrid_voxel_polygon_core.bld` in `superframe`, `33` deduplicated primitives):
 
----
+| C-Layout Struct | Byte Size | Shared Fields Across `RAW`, `Superframe`, and `BuildLang` |
+| :- | :-: | :- |
+| `RawBridgeFrameDesc` | `48 B` | `magic = 0x52415732` (`"RAW2"`), `abi_version`, `frame_index`, `width`, `height`, `flags`, `consumer_mask`, `struct_bytes`, `svo_brick_count`, `poly_tri_count` |
+| `RawBridgeCameraDesc` | `64 B` | Q16.16 / f32 orthonormal camera basis (`origin`, `forward`, `right`, `up`), `fov_tan`, `z_near`, `z_far`, packed Halton jitter |
+| `RawBridgeLightAtmoDesc` | `64 B` | Sun direction and spectral radiance, Rayleigh/Mie/ozone atmospheric scale heights, PSSM cascade count, froxel slice count, AO weight, exposure |
+| `RawBridgeImpostorDesc` | `32 B` | `N99` 8-strip silhouette-fitted octahedral impostor count, strip count (`8`), `bytes_per_view` (`8`), atlas resolution, LOD switch distance |
+| `RawBridgeVoxelBrickDesc` | `32 B` | `N102` SVO root octant mask, brick count/dimension, voxel scale, conservative clearance epsilon, and zero-clipping seam-weld margin |
 
-## Debug Controls
+In the **`RAW DX12 v7.0+` (`raw-rt9` Wave 1)** runtime line, `d3d11.dll` translates Creation Engine D3D11 calls directly into a Direct3D 12 render graph (`raw::tx` + 65K bindless descriptor heap + `ExecuteIndirect`), maintaining a persistent 360-frame `BLAS`/`TLAS` for Shader Model 6.6 inline `RayQuery` GI/RTAO/shadows, 4K RILSS 8.5-4K FP16 temporal upscaling, `48 kHz` FDN-8 spatial acoustics, and GPU trails (`96/96` live 4-scene moving-camera pass, `583/583` runtime checks, `0` D3D12 Debug Layer errors).
 
-| Key | Function |
-|-----|----------|
-| INSERT | Toggle ImGui debug GUI |
-| F12 | Hot-reload external shaders |
-| F7 | Toggle mid-frame dispatch |
-| F8 | Toggle compute passes |
-| F9 | Toggle render passes |
-| F10 | Frame capture (CSV) |
-| F11 | GPU profiler overlay |
+## 7. Source File Map
 
----
+### Core SKSE Plugin (`src/core/`)
 
-## File Map
+| File | Responsibility |
+| :- | :- |
+| `main.cpp`, `BootDiagnostics.cpp` | SKSE plugin entry point, deterministic subsystem initialization order, boot health log |
+| `D3D11Hook.cpp/h`, `D3D11StateBackup.h` | Proxy handshake, `Present` hook, ImGui host, full pipeline state save/restore |
+| `PhaseDispatcher.cpp/h`, `RenderPipeline.cpp/h` | Mid-frame proxy phase callbacks, pass stage orchestration, frame heartbeat |
+| `RenderPassManager.cpp/h`, `ComputeManager.cpp/h` | Fullscreen VS+PS and CS dispatch wrappers with hazard-safe unbinding |
+| `SceneData.cpp/h`, `SceneObserver.cpp` | `NiCamera` view/projection extraction and cell/weather state tracking |
+| `SharedGPUResources.cpp/h`, `SRVInjector.cpp/h` | Linearized depth (`t31`), blue noise (`t30`), vanilla params (`b7`), `t17..t38` injection |
+| `HiZPyramid.cpp/h`, `MotionVectorGen.cpp/h` | Standard-to-reversed-Z depth pyramid and per-pixel camera/velocity vectors |
+| `ClusteredLighting.cpp/h`, `MaterialClassifier.cpp/h` | Forward+ 2,048-light froxel culling and per-pixel material classification (`t25`) |
+| `ShaderLoader.cpp/h`, `ShaderReload.cpp/h`, `ShaderCache.cpp/h` | External `.hlsl` compiler, `F12` selective timestamp reload, FNV-1a bytecode cache |
+| `GPUProfiler.cpp/h`, `FrameCapture.cpp/h`, `TextureDump.cpp/h` | `F11` GPU query timer overlay, `F10` 600-frame CSV trace, `F5` BMP buffer dump |
+| `DebugGUI.cpp/h`, `RmlD3D11.cpp`, `NavMeshVisualizer.cpp`, `SkeletonVisualizer.cpp` | `INSERT` ImGui inspector, shader error overlay, split-screen A/B view, world visualizers |
+| `GTAORenderer`, `ContactShadowRenderer`, `SkylightingRenderer`, `SSRRenderer`, `SSGIRenderer` | Active `PostGeometry` lighting, occlusion, reflection, and global illumination passes |
+| `DenoiseManager`, `WeatherParameterManager`, `SceneCompositor` | Spatiotemporal bilateral/motion denoise, 9-weather modulation, multi-bounce composite |
+| `LuminanceHistogram`, `BloomRenderer`, `ToneMapManager`, `ColorPipeline`, `LUTManager`, `TAAManager` | Active `PreUI` auto-exposure, 13-tap HDR bloom, 12 tonemappers, 12-stage grading, TAA |
 
-### Infrastructure (keep)
-| File | Purpose |
-|------|---------|
-| `main.cpp` | Plugin entry, init order, frame loop |
-| `D3D11Hook.cpp/h` | Proxy connection, Present hook, ImGui |
-| `D3D11StateBackup.h` | Full D3D11 state save/restore |
-| `PhaseDispatcher.cpp/h` | Mid-frame dispatch from proxy callbacks |
-| `RenderPipeline.cpp/h` | Pass orchestration + heartbeat |
-| `RenderPassManager.cpp/h` | Fullscreen VS+PS infrastructure |
-| `ComputeManager.cpp/h` | CS dispatch, state save/restore |
-| `SceneData.cpp/h` | Camera matrices from NiCamera |
-| `SharedGPUResources.cpp/h` | Linear depth (t31), blue noise (t30), vanilla params (b7) |
-| `HiZPyramid.cpp/h` | Hierarchical depth, standard→reversed-Z |
-| `ClusteredLighting.cpp/h` | Forward+ (2048 lights, 16x16x32) |
-| `MaterialClassifier.cpp/h` | Material ID per pixel |
-| `LuminanceHistogram.cpp/h` | 256-bin GPU histogram (t17) |
-| `SRVInjector.cpp/h` | Shared SRV binding |
-| `ShaderCache.cpp/h` | FNV-1a disk cache |
-| `GPUProfiler.cpp/h` | Per-pass GPU timing |
-| `FrameCapture.cpp/h` | Diagnostic capture + CSV |
-| `DebugGUI.cpp/h` | ImGui overlay |
+### D3D11 Proxy (`src/d3d11_proxy/`)
 
-### Proxy (keep)
-| File | Purpose |
-|------|---------|
-| `proxy_main.cpp` | DLL entry, ProxyInterface |
-| `WrappedDevice.cpp/h` | ID3D11Device wrapper |
-| `WrappedContext.cpp/h` | ID3D11DeviceContext wrapper |
-| `WrappedSwapChain.cpp/h` | IDXGISwapChain wrapper, depth capture |
-| `RenderPhaseDetector.cpp/h` | 9-phase heuristic classifier |
-| `MaterialPipeline.cpp/h` | DXBC bytecode patching |
-| `AlbedoExtractor.cpp/h` | G-buffer albedo extraction |
-| `CBDirtyTracker.cpp/h` | CB upload optimization |
-| `ProxyAPI.h` | Cross-DLL shared struct |
-
-### Effects (28 renderers implemented, all from published papers)
-
-| Renderer | Algorithm | Status |
-|----------|-----------|--------|
-| GTAORenderer | Jimenez 2019 bitmask SSGI | Compiles, spatial+temporal denoise, motion-vector reprojection |
-| ContactShadowRenderer | Screen-space ray march | Compiles, spatial denoise |
-| SSGIRenderer | Crassin 2011 voxel cone tracing (screen-space) | Compiles, 4-pass with temporal |
-| SSRRenderer | McGuire & Mara 2014 Hi-Z march | Compiles, resolve+temporal with motion vectors |
-| SkylightingRenderer | Screen-space hemisphere visibility | Compiles, spatial+temporal with motion vectors |
-| BloomRenderer | Karis 2013 anti-firefly + Jimenez 2014 13-tap | Compiles, reversible Reinhard for HDR highlights |
-| ToneMapManager | AgX/ACES/Reinhard + auto-exposure | Compiles |
-| ColorPipeline | 12-stage mega-shader: film emulation, AgX, CDL, 3D LUT | Compiles |
-| DoFRenderer | Physical thin-lens, N-gon bokeh | Compiles |
-| SceneCompositor | AO/shadow/GI/SSR/cloud compositing | Compiles |
-| + 18 more | Volumetric, SSS, clouds, atmosphere, TSR, frame gen, etc. | Compiles, deferred-init |
+| File | Responsibility |
+| :- | :- |
+| `proxy_main.cpp`, `ProxyAPI.h`, `d3d11_trampolines.asm` | System `d3d11.dll` forwarding exports and cross-DLL `ProxyInterface` handshake |
+| `WrappedDevice.cpp/h`, `WrappedContext.cpp/h`, `WrappedSwapChain.cpp/h` | `ID3D11Device`, `ID3D11DeviceContext`, and `IDXGISwapChain` interception |
+| `RenderPhaseDetector.cpp/h`, `DepthOwnership.cpp/h` | 9-phase heuristic state machine and zero-copy DSV resource capture |
+| `MaterialPipeline.cpp/h`, `AlbedoExtractor.cpp/h`, `CBDirtyTracker.cpp/h`, `OcclusionCuller.cpp/h` | DXBC shader inspection, G-buffer albedo capture, constant-buffer dirty tracking, culling |

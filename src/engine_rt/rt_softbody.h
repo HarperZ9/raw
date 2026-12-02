@@ -155,6 +155,12 @@ void SoftBodyInit(const Image& img);
 void SoftBodyOnPresent();
 void SoftBodyShutdown();
 std::string SoftBodyStatsJson();
+std::string TriggerSoftBodyHitImpulseCmd(const std::string& a, const std::string& b);
+std::string TriggerWeightedAttackCmd(const std::string& a, const std::string& b);
+std::string TriggerLocomotionDemoCmd(const std::string& a, const std::string& b);
+std::string TriggerSpellPhysicsCmd(const std::string& a, const std::string& b);
+std::string TriggerApexSimCmd(const std::string& a, const std::string& b);
+std::string TriggerPlayActionCmd(const std::string& a, const std::string& b);
 
 // Copies up to maxActors live high-process NPC world positions (x, y, z, 1.0f) for GPU world-field interaction.
 uint32_t CopyActiveActorPositions(float* outXyzw, uint32_t maxActors);

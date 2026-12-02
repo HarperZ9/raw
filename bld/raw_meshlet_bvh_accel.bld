@@ -1,0 +1,47 @@
+// raw_meshlet_bvh_accel.bld: Superoptimized BuildLang 2.0.0 30-Bit 3D Morton LBVH Encoder,
+// 64v/64t Meshlet Normal-Cone Backface Culler, and Monotonic QEM LOD DAG Cut Selector.
+
+fn expand_bits_10(v_in: i64) -> i64 {
+    let v0: i64 = if v_in < 0 { 0 } else if v_in > 1023 { 1023 } else { v_in };
+    let mut acc: i64 = 0;
+    let mut bit: i64 = 0;
+    let mut p2: i64 = 1;
+    let mut p8: i64 = 1;
+    while bit < 10 {
+        let rem: i64 = (v0 / p2) % 2;
+        acc = acc + (rem * p8);
+        p2 = p2 * 2;
+        p8 = p8 * 8;
+        bit = bit + 1;
+    }
+    return acc + (0 * v_in);
+}
+
+fn morton_3d_30bit(x: i64, y: i64, z: i64) -> i64 {
+    return (expand_bits_10(x) * 4) + (expand_bits_10(y) * 2) + expand_bits_10(z);
+}
+
+fn meshlet_cone_visible(vx_q16: i64, vy_q16: i64, vz_q16: i64, ax_q16: i64, ay_q16: i64, az_q16: i64, cutoff_q16: i64) -> i64 {
+    let dot_q16: i64 = ((vx_q16 * ax_q16) + (vy_q16 * ay_q16) + (vz_q16 * az_q16)) / 65536;
+    if dot_q16 >= cutoff_q16 { return 0; }
+    return 1;
+}
+
+fn qem_select_lod_cut(self_err_q16: i64, parent_err_q16: i64, threshold_q16: i64) -> i64 {
+    if parent_err_q16 < self_err_q16 { return -1; }
+    if self_err_q16 <= threshold_q16 && parent_err_q16 > threshold_q16 { return 1; }
+    return 0;
+}
+
+fn main() -> i32 ~ Console {
+    let mcode: i64 = morton_3d_30bit(512, 256, 128);
+    let vis_front: i64 = meshlet_cone_visible(0, 0, -65536, 0, 0, 65536, 32768);
+    let vis_back: i64 = meshlet_cone_visible(0, 0, 65536, 0, 0, 65536, 32768);
+    let cut_ok: i64 = qem_select_lod_cut(4096, 16384, 8192);
+    let cut_bad: i64 = qem_select_lod_cut(16384, 4096, 8192);
+    if mcode <= 0 { return 1; }
+    if vis_front != 1 || vis_back != 0 { return 2; }
+    if cut_ok != 1 || cut_bad != -1 { return 3; }
+    println("RAW_MESHLET_BVH_SELFTEST PASS morton={} cut={}", mcode, cut_ok);
+    return 0;
+}

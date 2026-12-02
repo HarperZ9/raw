@@ -1,4 +1,4 @@
-// RawBindlessHeap.cpp: SM 6.6 ResourceDescriptorHeap[] bindless SRV pool for RAW-LUMEN hardware DXR hits.
+// RawBindlessHeap.cpp: SM 6.6 ResourceDescriptorHeap[] bindless SRV pool for RAW-LUMEN.
 // Original work, MIT.
 #include "RawBindlessHeap.h"
 
@@ -45,6 +45,24 @@ uint32_t RawBindlessHeap::RegisterTexture2D(ID3D12Resource* res, DXGI_FORMAT fmt
     m_dev->CreateShaderResourceView(res, &sd, cpu);
     m_texMap.emplace(res, slot);
     return slot;
+}
+
+bool RawBindlessHeap::UpdateTexture2DSlot(uint32_t slot, ID3D12Resource* res, DXGI_FORMAT fmt)
+{
+    if (!m_ready || !m_dev || !m_heap || !res) return false;
+    std::lock_guard<std::mutex> lk(m_mu);
+    if (slot >= m_nextSlot) return false;
+    const D3D12_RESOURCE_DESC rd = res->GetDesc();
+    D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+    sd.Format = (fmt != DXGI_FORMAT_UNKNOWN) ? fmt : rd.Format;
+    sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    sd.Texture2D.MipLevels = rd.MipLevels ? rd.MipLevels : 1u;
+    D3D12_CPU_DESCRIPTOR_HANDLE cpu = m_heap->GetCPUDescriptorHandleForHeapStart();
+    cpu.ptr += SIZE_T(slot) * SIZE_T(m_inc);
+    m_dev->CreateShaderResourceView(res, &sd, cpu);
+    m_texMap[res] = slot;
+    return true;
 }
 
 uint32_t RawBindlessHeap::RegisterMaterial(const RawBindlessMaterial& mat)

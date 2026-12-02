@@ -1,0 +1,30 @@
+// raw_newtonian_weighted_combat.bld: Superoptimized BuildLang 2.0.0 Metallurgical Density,
+// Moment of Inertia I = k*M*L^2, Angular Momentum L_ang = I*omega & Center-of-Percussion Impulse.
+
+fn material_density_kg_m3(mat_id: i64) -> i64 {
+    if mat_id == 0 { return 2850; }  // Glass
+    if mat_id == 1 { return 3400; }  // Stalhrim
+    if mat_id == 2 { return 4200; }  // Dragonbone
+    if mat_id == 3 { return 7850; }  // Steel
+    if mat_id == 4 { return 8750; }  // Dwarven
+    if mat_id == 5 { return 10400; } // Ebony
+    return 11600;                    // Daedric
+}
+
+fn compute_ang_momentum_milli(mat_id: i64, vol_cm3: i64, len_cm: i64, kappa_q8: i64, omega_mrad_s: i64) -> i64 {
+    let rho: i64 = material_density_kg_m3(mat_id);
+    // mass_g = (rho * vol_cm3) / 1000
+    let mass_g: i64 = (rho * vol_cm3) / 1000;
+    // I (g * cm^2) = (kappa_q8 * mass_g * len_cm * len_cm) / 256 -> convert to milli-kg*m^2/s
+    let inertia_num: i64 = (kappa_q8 * mass_g * len_cm * len_cm) / 256;
+    return (inertia_num * omega_mrad_s) / 10000000;
+}
+
+fn main() -> i32 ~ Console {
+    let l_glass_dagger: i64 = compute_ang_momentum_milli(0, 180, 38, 43, 18000);
+    let l_steel_sword: i64 = compute_ang_momentum_milli(3, 195, 92, 64, 12500);
+    let l_daedric_hammer: i64 = compute_ang_momentum_milli(6, 580, 138, 158, 8500);
+    if l_glass_dagger <= 0 || l_steel_sword <= l_glass_dagger || l_daedric_hammer <= (l_steel_sword * 4) { return 1; }
+    println("RAW_NEWTONIAN_WEIGHTED_COMBAT_PASS L_dagger={} L_sword={} L_warhammer={}", l_glass_dagger, l_steel_sword, l_daedric_hammer);
+    return 0;
+}

@@ -1,0 +1,49 @@
+// raw_bc_mip_streamer.bld: Superoptimized BuildLang 2.0.0 256-Archetype BC7/BC5
+// Screen-Projected Mip Selector + Hold-Affinity Demand-LRU VRAM Residency Kernel.
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn select_mip_level_1k(dist_u: i64, screen_h_px: i64, aniso_boost_q8: i64) -> i64 {
+    let d_safe: i64 = if dist_u < 64 { 64 } else { dist_u };
+    let footprint_q8: i64 = (d_safe * 256) / (if screen_h_px < 360 { 360 } else { screen_h_px });
+    let adj_q8: i64 = (footprint_q8 * 256) / clamp_i64(aniso_boost_q8, 128, 1024);
+    if adj_q8 <= 160 { return 0; }
+    if adj_q8 <= 320 { return 1; }
+    if adj_q8 <= 640 { return 2; }
+    if adj_q8 <= 1280 { return 3; }
+    if adj_q8 <= 2560 { return 4; }
+    if adj_q8 <= 5120 { return 5; }
+    return clamp_i64(6 + (adj_q8 / 10240), 6, 10);
+}
+
+fn bc_16b_chain_bytes_1k(first_resident_mip: i64) -> i64 {
+    let m: i64 = clamp_i64(first_resident_mip, 0, 10);
+    if m == 0 { return 1398128; }
+    if m == 1 { return 349552; }
+    if m == 2 { return 87408; }
+    return 21872;
+}
+
+fn eval_hold_lru_score_q16(same_hold: i64, age_frames: i64, visible_hits: i64, is_hero: i64) -> i64 {
+    let hold_pin: i64 = if same_hold != 0 { 65536 } else { 8192 };
+    let recency: i64 = (65536 * 120) / (120 + clamp_i64(age_frames, 0, 65536));
+    let hit_boost: i64 = clamp_i64(visible_hits * 1536, 0, 32768);
+    let hero_pin: i64 = if is_hero != 0 { 24576 } else { 0 };
+    return clamp_i64(hold_pin + recency + hit_boost + hero_pin, 0, 196608);
+}
+
+fn main() -> i32 ~ Console {
+    let mip_near: i64 = select_mip_level_1k(220, 1080, 384);
+    let mip_far: i64 = select_mip_level_1k(18500, 1080, 384);
+    let full_bytes: i64 = bc_16b_chain_bytes_1k(0);
+    let tail_bytes: i64 = bc_16b_chain_bytes_1k(2);
+    let hot_hold: i64 = eval_hold_lru_score_q16(1, 4, 12, 1);
+    let cold_hold: i64 = eval_hold_lru_score_q16(0, 900, 0, 0);
+    if mip_near != 0 || mip_far < 4 || full_bytes <= tail_bytes || hot_hold <= cold_hold { return 1; }
+    println("RAW_BC_LRU_256_PASS mip0={} mipFar={} hot={} cold={}", mip_near, mip_far, hot_hold, cold_hold);
+    return 0;
+}

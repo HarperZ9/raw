@@ -422,6 +422,11 @@ bool D3D12Bridge::Initialize(ID3D11Device* dev, ID3D11DeviceContext* ctx,
             if (m->overrides.ScanDirectory(gDir + "raw_assets\\overrides", meshOk ? &m->meshHost : nullptr, &ovLog) > 0 && !ovLog.empty()) {
                 m->log("%s", ovLog.c_str());
             }
+            std::string bcLog;
+            if (m->bcStreamer.StreamDirectory(m->dev12.Get(), m->queue.Get(), bindOk ? &m->bindless : nullptr,
+                                              gDir + "Data\\raw_overrides\\dds_bc", 384ull * 1024ull * 1024ull, &bcLog) && !bcLog.empty()) {
+                m->log("%s", bcLog.c_str());
+            }
             std::string customErr;
             const std::string customDir = gDir + "raw_assets\\overrides";
             const uint32_t scannedCustom = m->customOverrides.ScanMirrorDirectory(customDir, &customErr);
@@ -1728,6 +1733,7 @@ void D3D12Bridge::Shutdown()
     m->worldShowcase.Reset();
     m->worldShowcase.SetAsyncEnabled(false);
     m->streamedTerrainGpu.clear();
+    m->bcStreamer.Shutdown();
     m->meshHost.Shutdown();
     m->pass.reset();   // before the device and the textures it borrows
     m->rt.reset();

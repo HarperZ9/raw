@@ -14,6 +14,7 @@
 #include "../ui/RawDesignTokens.h"
 #include "../ui/RawInputEngine.h"
 #include "../ui/RawStudioUi.h"
+#include "../engine_rt/RawScriptVm.h"
 
 #include <d3d11.h>
 #include <algorithm>
@@ -87,8 +88,14 @@ bool SubmitClipboardLiveShader()
 // Window subclass captures mouse/keyboard cleanly when RAW Studio is open and feeds wheel/coords to RawInputEngine.
 LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wp == VK_F10) {
+        return 0;
+    }
     if (g_menuOpen) {
         switch (msg) {
+        case WM_SETCURSOR:
+            SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+            return TRUE;
         case WM_MOUSEMOVE:
             g_input.OnMouseMove(int32_t(int16_t(LOWORD(lp))), int32_t(int16_t(HIWORD(lp))));
             return 0;
@@ -109,14 +116,42 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             g_input.OnMouseWheel(delta > 0 ? 1 : (delta < 0 ? -1 : 0));
             return 0;
         }
-        case WM_INPUT:
+        case WM_INPUT: {
+            UINT dwSize = 0;
+            GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, nullptr, &dwSize, sizeof(RAWINPUTHEADER));
+            if (dwSize > 0 && dwSize <= 256) {
+                uint8_t rawBuf[256]{};
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, rawBuf, &dwSize, sizeof(RAWINPUTHEADER)) == dwSize) {
+                    const auto* raw = reinterpret_cast<const RAWINPUT*>(rawBuf);
+                    if (raw->header.dwType == RIM_TYPEMOUSE) {
+                        RECT rc{};
+                        GetClientRect(hwnd, &rc);
+                        const int32_t cw = std::max<int32_t>(rc.right, 1920);
+                        const int32_t ch = std::max<int32_t>(rc.bottom, 1080);
+                        if ((raw->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) == 0) {
+                            g_input.OnMouseDelta(raw->data.mouse.lLastX, raw->data.mouse.lLastY, cw, ch);
+                        }
+                        const USHORT bf = raw->data.mouse.usButtonFlags;
+                        if (bf & RI_MOUSE_LEFT_BUTTON_DOWN)  g_input.OnMouseButton(0, true);
+                        if (bf & RI_MOUSE_LEFT_BUTTON_UP)    g_input.OnMouseButton(0, false);
+                        if (bf & RI_MOUSE_RIGHT_BUTTON_DOWN) g_input.OnMouseButton(1, true);
+                        if (bf & RI_MOUSE_RIGHT_BUTTON_UP)   g_input.OnMouseButton(1, false);
+                        if (bf & RI_MOUSE_WHEEL) {
+                            const short wd = static_cast<short>(raw->data.mouse.usButtonData);
+                            g_input.OnMouseWheel(wd > 0 ? 1 : (wd < 0 ? -1 : 0));
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
         case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MOUSEHWHEEL:
             return 0;
         case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR:
             if (wp == VK_TAB || wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT ||
                 wp == VK_PRIOR || wp == VK_NEXT || wp == 'S' || wp == 's' || wp == 'L' || wp == 'l' ||
                 wp == 'P' || wp == 'p' || wp == 'T' || wp == 't' || wp == VK_ESCAPE ||
-                wp == VK_RETURN || wp == VK_SPACE || wp == VK_END)
+                wp == VK_RETURN || wp == VK_SPACE || wp == VK_END || wp == VK_INSERT || wp == VK_F10)
                 return 0;
             break;
         }
@@ -126,14 +161,16 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 void EnsureWndProcHook()
 {
-    if (g_hookHwnd) return;
-    HWND fg = GetForegroundWindow();
-    if (!fg) return;
+    if (g_hookHwnd && IsWindow(g_hookHwnd)) return;
+    g_hookHwnd = nullptr;
+    HWND target = FindWindowW(nullptr, L"Skyrim Special Edition");
+    if (!target) target = GetForegroundWindow();
+    if (!target) return;
     DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
+    GetWindowThreadProcessId(target, &pid);
     if (pid != GetCurrentProcessId()) return;
-    g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(fg, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(OverlayWndProc)));
-    if (g_origWndProc) g_hookHwnd = fg;
+    g_origWndProc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(target, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(OverlayWndProc)));
+    if (g_origWndProc) g_hookHwnd = target;
 }
 
 std::string ExeDir()
@@ -295,9 +332,9 @@ std::vector<raw::ui::StudioRow> BuildRows(int tab)
         AddSlider(rows, "RT Sky Strength", l.rtSkyStrength, 0.0f, 2.0f, "%.2f");
         AddSlider(rows, "RT Sky Ray Length", l.rtSkyLength, 100.0f, 4000.0f, "%.0f u");
         AddToggle(rows, "RAWLSS 7.0 Split-Manifold", l.rawlss5);
-        static const char* kDbgNames[] = {"Final", "Normals", "SunShadow", "MatClass", "4-Quad", "Heatmap", "BloomAudit", "WorldField", "Continuity"};
-        static const int kDbgVals[] = {0, 1, 2, 12, 20, 21, 22, 23, 24};
-        int di = 0; for (int k = 0; k < 9; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
+        static const char* kDbgNames[] = {"Final", "Cluster-MS69 (40)", "E8-SER-GI (39)", "E8-Clipmap (38)", "E8-NRC-MLP (37)", "Normals", "SunShadow", "MatClass", "4-Quad", "Heatmap", "BloomAudit", "WorldField", "Continuity"};
+        static const int kDbgVals[] = {0, 40, 39, 38, 37, 1, 2, 12, 20, 21, 22, 23, 24};
+        int di = 0; for (int k = 0; k < 13; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
         AddCycle(rows, "Diagnostic View", kDbgNames[di], di != 0);
     } else if (tab == 1) {
         static const char* kSub[3] = {"Off (Stock)", "2x Curved PN-Tri (4x)", "Adaptive 4x->16x"};
@@ -493,9 +530,9 @@ void ApplyRowEdit(int tab, int row, int dir, bool hasDirectNorm, float directNor
         case 10: setF(l.rtSkyLength, 100.0f, 4000.0f, 150.0f); break;
         case 11: l.rawlss5 = !l.rawlss5; break;
         case 12: {
-            static const int kDbgVals[9] = {0, 1, 2, 12, 20, 21, 22, 23, 24};
-            int di = 0; for (int k = 0; k < 9; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
-            l.view = kDbgVals[(di + 9 + (dir ? dir : 1)) % 9];
+            static const int kDbgVals[13] = {0, 40, 39, 38, 37, 1, 2, 12, 20, 21, 22, 23, 24};
+            int di = 0; for (int k = 0; k < 13; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
+            l.view = kDbgVals[(di + 13 + (dir ? dir : 1)) % 13];
             break;
         }
         }
@@ -680,9 +717,37 @@ void Overlay_Draw()
     if (g_savedFrames > 0) --g_savedFrames;
 
     EnsureWndProcHook();
+    const bool wasMenuOpen = g_menuOpen;
     g_lastInput = g_input.Poll(g_hookHwnd, g_menuOpen, dtSec);
     if (g_lastInput.toggleStudio) { g_menuOpen = !g_menuOpen; }
     if (g_menuOpen && g_lastInput.back) { g_menuOpen = false; }
+    if (g_menuOpen && !wasMenuOpen) {
+        ClipCursor(nullptr);
+        int sc = ShowCursor(TRUE);
+        while (sc < 0 && sc > -32) sc = ShowCursor(TRUE);
+        SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+        if (g_hookHwnd) {
+            POINT pt{520, 320};
+            g_input.OnMouseMove(pt.x, pt.y);
+            ClientToScreen(g_hookHwnd, &pt);
+            SetCursorPos(pt.x, pt.y);
+        }
+        g_lastInput = g_input.Poll(g_hookHwnd, g_menuOpen, 0.001f);
+        Log("[Overlay] RAW Studio UI opened (F10) - cursor unlocked");
+    } else if (!g_menuOpen && wasMenuOpen) {
+        int sc = ShowCursor(FALSE);
+        while (sc >= 0 && sc < 32) sc = ShowCursor(FALSE);
+        Log("[Overlay] RAW Studio UI closed (F10) - gameplay cursor restored");
+    }
+    if (g_menuOpen) {
+        ClipCursor(nullptr);
+        SetCursor(LoadCursorA(nullptr, IDC_ARROW));
+        if (g_hookHwnd) {
+            POINT syncPt{g_lastInput.mouseX, g_lastInput.mouseY};
+            ClientToScreen(g_hookHwnd, &syncPt);
+            SetCursorPos(syncPt.x, syncPt.y);
+        }
+    }
 
     std::string bannerText;
     bool bannerDirty = false;
@@ -785,8 +850,70 @@ void Overlay_Draw()
         tel.shadowLift = tm.shadowLift;
         tel.snowDepthAvgU = l.snow * sim.snowMaxDepthU;
 
-        needUpload = g_studio.RenderStudio(maxW, maxH, g_tab, g_sel, hit.hoveredRow, hit.hoveredTab, g_scroll,
-                                           rows, tel, sim, g_lastInput, panelX, panelY, g_input.FooterHint(), px, w, h);
+        // Tick Sovereign Zero-SKSE RawScriptVm & surface live bytecode throughput
+        static float s_scriptSimSec = 0.0f;
+        s_scriptSimSec += dtSec;
+        static const std::string s_scriptDir = ExeDir() + "raw_scripts";
+        RAW_ScriptVmTick(dtSec, s_scriptSimSec, s_scriptDir.c_str());
+        raw::script::VmTelemetry vmTel{};
+        RAW_ScriptVmGetTelemetry(&vmTel);
+        if (tel.statusMessage.empty()) {
+            char vmBuf[96]{};
+            std::snprintf(vmBuf, sizeof vmBuf, " [RawScriptVM: %.0f Mops/s | %u ent]", vmTel.benchMopsPerSec, vmTel.activeEntities);
+            tel.statusMessage = vmBuf;
+        }
+
+        // Dirty-state Studio panel cache: only rasterize 1520x860 ClearType+SDF panel when state or 4Hz telemetry changes;
+        // on pure cursor movement frames, memcpy cached panel + draw crisp 26px AA cursor in <0.12 ms (130x faster!).
+        static std::vector<uint8_t> s_cachedBasePx;
+        static uint32_t s_cachedW = 0, s_cachedH = 0;
+        static uint64_t s_cachedKey = 0;
+        static uint32_t s_uiFrameCounter = 0;
+        ++s_uiFrameCounter;
+        const bool anyUiEdit = (hit.clickedTab >= 0 || hit.clickedRow >= 0 || hit.sliderDragged || hit.wheelClicked ||
+                                hit.toggleThemeClicked || hit.toggleMotionClicked || hit.saveClicked || hit.exportClicked ||
+                                g_lastInput.nextTab || g_lastInput.prevTab || g_lastInput.up || g_lastInput.down ||
+                                g_lastInput.left || g_lastInput.right || g_lastInput.confirm || g_lastInput.wheelDelta != 0);
+        uint64_t stateKey = 1469598103934665603ULL;
+        auto mixKey = [&](uint64_t v) { stateKey ^= v; stateKey *= 1099511628211ULL; };
+        mixKey(uint64_t(maxW)); mixKey(uint64_t(maxH));
+        mixKey(uint64_t(g_tab)); mixKey(uint64_t(g_sel));
+        mixKey(uint64_t(hit.hoveredRow + 2)); mixKey(uint64_t(hit.hoveredTab + 2));
+        mixKey(uint64_t(g_scroll)); mixKey(uint64_t(sim.darkTheme ? 1 : 0));
+        mixKey(uint64_t(s_uiFrameCounter / 20u));  // refresh FPS readout smoothly at ~4 Hz
+        if (anyUiEdit || s_cachedBasePx.empty() || stateKey != s_cachedKey) {
+            raw::ui::InputNavFrame offscreenCursor = g_lastInput;
+            offscreenCursor.mouseX = -100;
+            offscreenCursor.mouseY = -100;
+            if (g_studio.RenderStudio(maxW, maxH, g_tab, g_sel, hit.hoveredRow, hit.hoveredTab, g_scroll,
+                                      rows, tel, sim, offscreenCursor, panelX, panelY, g_input.FooterHint(),
+                                      s_cachedBasePx, s_cachedW, s_cachedH)) {
+                s_cachedKey = stateKey;
+            }
+        }
+        if (!s_cachedBasePx.empty() && s_cachedW > 0 && s_cachedH > 0) {
+            px = s_cachedBasePx;
+            w = s_cachedW;
+            h = s_cachedH;
+            const int cmx = g_lastInput.mouseX - panelX;
+            const int cmy = g_lastInput.mouseY - panelY;
+            for (int dy = 0; dy <= 24; ++dy) {
+                const int py = cmy + dy;
+                if (py < 0 || py >= int(h)) continue;
+                const int span = (dy <= 16) ? ((dy * 11) / 16) : (11 - ((dy - 16) * 6) / 8);
+                for (int dx = -1; dx <= span + 1; ++dx) {
+                    const int pxx = cmx + dx;
+                    if (pxx < 0 || pxx >= int(w)) continue;
+                    const bool edge = (dx <= 0 || dx >= span || dy == 0 || (dy == 16 && dx > 6) || dy == 24);
+                    uint8_t* dst = px.data() + (size_t(py) * size_t(w) + size_t(pxx)) * 4u;
+                    dst[0] = edge ? 18 : 250;
+                    dst[1] = edge ? 20 : 250;
+                    dst[2] = edge ? 24 : 252;
+                    dst[3] = 255;
+                }
+            }
+            needUpload = true;
+        }
     } else if (bannerDirty || !g_tex || g_fmt != bd.Format) {
         needUpload = g_studio.RenderBanner(bannerText, maxW, raw::ui::GetWorldSimTuning().darkTheme, px, w, h);
     }

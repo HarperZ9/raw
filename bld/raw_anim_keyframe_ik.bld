@@ -1,0 +1,48 @@
+// raw_anim_keyframe_ik.bld: Superoptimized BuildLang 2.0.0 Cubic-Hermite Keyframe Evaluator,
+// Critically-Damped Spring Inertializer, and Analytical 2-Bone Foot/Weapon IK Accelerator.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn cubic_hermite_q16(p0: i64, m0: i64, p1: i64, m1: i64, t_q16: i64) -> i64 {
+    let t: i64 = clamp_q16(t_q16, 0, 65536);
+    let t2: i64 = (t * t) / 65536;
+    let t3: i64 = (t2 * t) / 65536;
+    let h00: i64 = (2 * t3) - (3 * t2) + 65536;
+    let h10: i64 = t3 - (2 * t2) + t;
+    let h01: i64 = (0 - (2 * t3)) + (3 * t2);
+    let h11: i64 = t3 - t2;
+    return ((h00 * p0) + (h10 * m0) + (h01 * p1) + (h11 * m1)) / 65536 + (0 * t);
+}
+
+fn spring_inertialize_q16(pos: i64, vel: i64, target: i64, omega_dt_q16: i64) -> i64 {
+    let wdt: i64 = clamp_q16(omega_dt_q16, 0, 65536);
+    let denom: i64 = 65536 + wdt + ((wdt * wdt) / 131072);
+    let err: i64 = pos - target;
+    let next_err: i64 = ((err * (65536 + wdt)) + (vel * 1092)) / denom;
+    return target + next_err;
+}
+
+fn ik_two_bone_cos_q16(l1_q16: i64, l2_q16: i64, dist_q16: i64) -> i64 {
+    let min_d: i64 = 4096;
+    let max_d: i64 = l1_q16 + l2_q16 - 512;
+    let d: i64 = clamp_q16(dist_q16, min_d, max_d);
+    let num: i64 = ((l1_q16 * l1_q16) + (l2_q16 * l2_q16) - (d * d)) / 65536;
+    let den: i64 = (2 * l1_q16 * l2_q16) / 65536;
+    if den <= 1 { return 0; }
+    return clamp_q16((num * 65536) / den, -65536, 65536);
+}
+
+fn main() -> i32 ~ Console {
+    let mid: i64 = cubic_hermite_q16(0, 16384, 65536, 16384, 32768);
+    let spr: i64 = spring_inertialize_q16(10000, 0, 50000, 8192);
+    let ikc: i64 = ik_two_bone_cos_q16(32768, 32768, 46340);
+    if mid <= 16384 || mid >= 52000 { return 1; }
+    if spr <= 10000 || spr >= 50000 { return 2; }
+    if ikc < -4096 || ikc > 4096 { return 3; }
+    println("RAW_ANIM_IK_SELFTEST PASS mid={} spr={} ikc={}", mid, spr, ikc);
+    return 0;
+}

@@ -77,6 +77,7 @@ public:
     // Feed WM_MOUSEWHEEL / WM_MOUSEMOVE / button state from window hook for low-latency precision.
     void OnMouseWheel(int32_t deltaNotches);
     void OnMouseMove(int32_t x, int32_t y);
+    void OnMouseDelta(int32_t dx, int32_t dy, int32_t maxW, int32_t maxH);
     void OnMouseButton(int button, bool down);
 
     InputDevice ActiveDevice() const { return m_activeDevice; }

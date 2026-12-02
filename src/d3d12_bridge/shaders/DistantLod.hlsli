@@ -49,10 +49,10 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // (its distance to the card's edge left, right, up and down, up to 24 pixels) bends the normal from the camera
     // toward screen right and up, the way a rounded crown turns. 70 % canopy, 30 % the card's own normal.
     int l = 0, r = 0, t = 0, b = 0;
-    [loop] for (int k = 1; k <= 24 && l == k - 1; ++k) { if (lodAt(ip.xy + int2(-k, 0))) l = k; }
-    [loop] for (int k = 1; k <= 24 && r == k - 1; ++k) { if (lodAt(ip.xy + int2(k, 0))) r = k; }
-    [loop] for (int k = 1; k <= 24 && t == k - 1; ++k) { if (lodAt(ip.xy + int2(0, -k))) t = k; }
-    [loop] for (int k = 1; k <= 24 && b == k - 1; ++k) { if (lodAt(ip.xy + int2(0, k))) b = k; }
+    [loop] for (int k = 2; k <= 24 && l == k - 2; k += 2) { if (lodAt(ip.xy + int2(-k, 0))) l = k; }
+    [loop] for (int k = 2; k <= 24 && r == k - 2; k += 2) { if (lodAt(ip.xy + int2(k, 0))) r = k; }
+    [loop] for (int k = 2; k <= 24 && t == k - 2; k += 2) { if (lodAt(ip.xy + int2(0, -k))) t = k; }
+    [loop] for (int k = 2; k <= 24 && b == k - 2; k += 2) { if (lodAt(ip.xy + int2(0, k))) b = k; }
     const float u = float(l - r) / float(l + r + 1), v = float(b - t) / float(t + b + 1);
     const float2 lim = dims.xy - 1.0f;
     const float3 rightRaw = worldAt(float2(min(px.x + 1.0f, lim.x), px.y), d) - p;
@@ -114,7 +114,8 @@ float3 distantLit(int3 ip, float2 at, float d) {
 
         // Seasonal snowline elevation blend driven by live RawWeatherSim snowpack (seasonThermal0.x, surfaceTempC w)
         // + winter season + weather.z snowfall, organically sculpted by strata/gully noise:
-        const float thermSnow = saturate(max(seasonThermal0.x, 0.0f) * 1.45f);
+        const float holdGateL = (wpM.x < -95000.0f && seasonL != 4u && weather.z < 0.14f) ? smoothstep(4200.0f, 7200.0f, wpM.z) : 1.0f;
+        const float thermSnow = saturate(max(seasonThermal0.x, 0.0f) * 1.45f) * holdGateL;
         const float coldBias  = (seasonThermal0.w < 2.0f && abs(seasonThermal0.w) > 1.0e-4f) ? saturate((2.0f - seasonThermal0.w) / 14.0f) * 0.35f : 0.0f;
         const float pack01    = saturate(max(thermSnow, max(weather.z * 0.85f, seasonL == 4u ? 0.62f : 0.0f)) + coldBias * 0.35f);
         const float snowLineLo = lerp(3100.0f, -450.0f, pack01);
@@ -153,11 +154,11 @@ float3 distantLit(int3 ip, float2 at, float d) {
     const float cloudC = saturate(clouds.x);
     const float aElevLod = astroSunElev();
     const float nightLod = smoothstep(0.03f, -0.06f, aElevLod);
-    const float goldenLod = smoothstep(-0.04f, 0.04f, aElevLod) * (1.0f - smoothstep(0.14f, 0.34f, aElevLod));
-    // Synchronize distant mountains & tree billboards with Lighting.hlsl's 24h Sun-vs-Moon direct lighting + sunset alpenglow!
+    const float clearAlpenGate = (1.0f - saturate(cloudC * 1.25f + weather.z * 1.65f + weather.w * 1.35f));
+    const float goldenLod = smoothstep(-0.04f, 0.04f, aElevLod) * (1.0f - smoothstep(0.14f, 0.34f, aElevLod)) * clearAlpenGate;
     const float dirLumL = dot(sunColour.rgb, float3(0.2126f, 0.7152f, 0.0722f));
     float3 lodSunCol = sunColour.rgb;
-    lodSunCol = lerp(lodSunCol, lodSunCol * float3(1.36f, 0.80f, 0.48f), goldenLod * 0.72f);
+    lodSunCol = lerp(lodSunCol, lodSunCol * float3(1.14f, 0.92f, 0.76f), goldenLod * 0.42f);
     const float3 lodMoonCol = float3(0.22f, 0.30f, 0.50f) * clamp(dirLumL * 0.72f, 0.14f, 0.46f);
     const float3 effSunCol = lerp(lodSunCol, lodMoonCol, nightLod);
     const float sunBoostL = lerp(1.20f, 1.00f, saturate(cloudC * 1.15f)) * lerp(1.0f, 0.78f, nightLod);
@@ -165,7 +166,7 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // Physically grounded sky + warm ground hemisphere bounce floor prevents crushed pitch-black pine trunks in shadow:
     float3 uSunL, uSkyZL, uSkyHL, uAmbUpL, uAmbDnL;
     evalWorldAtmosphere(uSunL, uSkyZL, uSkyHL, uAmbUpL, uAmbDnL);
-    const float3 hemiFloor = lerp(uAmbDnL * float3(1.15f, 1.02f, 0.88f), uAmbUpL, saturate(n.z * 0.5f + 0.5f));
+    const float3 hemiFloor = lerp(uAmbDnL * float3(0.96f, 1.00f, 1.04f), uAmbUpL, saturate(n.z * 0.5f + 0.5f));
     amb = max(amb, hemiFloor * (farTreeCard ? 0.62f : 0.34f));
     // Dynamic near-field grass lighting & gentle distant tree-LOD crown AO (prevents pitch-black lower trunks):
     const float grassAo = nearGrass && (flags.x & FLAG_AO) != 0u ? lerp(1.0f, AoHist.Load(ip).x, 0.80f) : 1.0f;
@@ -238,8 +239,8 @@ float3 distantLit(int3 ip, float2 at, float d) {
         const float distMistW = smoothstep(2600.0f, 18500.0f, zDist);
         const float mistFactor = saturate(valleyPool * distMistW * lerp(0.18f, 0.42f, saturate(invStr * 0.60f + goldenLod * 0.35f + humidLod * 0.35f)));
         if (mistFactor > 0.004f) {
-            const float3 dayMist = lerp(float3(0.32f, 0.44f, 0.62f), float3(0.46f, 0.52f, 0.60f), cloudC) * lerp(0.62f, 1.0f, cloudVisLod);
-            const float3 goldMist = float3(0.68f, 0.42f, 0.28f) * lerp(0.55f, 1.0f, cloudVisLod);
+            const float3 dayMist = lerp(float3(0.36f, 0.46f, 0.60f), float3(0.48f, 0.53f, 0.60f), saturate(cloudC + weather.z * 0.6f)) * lerp(0.66f, 1.0f, cloudVisLod);
+            const float3 goldMist = float3(0.54f, 0.48f, 0.44f) * lerp(0.60f, 1.0f, cloudVisLod);
             const float3 nightMist = float3(0.022f, 0.036f, 0.068f);
             float3 mistCol = lerp(dayMist, goldMist, goldenLod * 0.68f);
             mistCol = lerp(mistCol, nightMist, nightLod);

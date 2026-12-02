@@ -1,0 +1,49 @@
+// raw_combat_fsm_ik.bld: Superoptimized BuildLang 2.0.0 Deterministic Combat State Machine
+// & Critically-Damped Spring Inertialization + 2-Bone Guard-Arm IK Kernel (Q16.16).
+// States: 0=IdlePoise, 1=MeleeParry, 2=DodgeCancel, 3=DirectionalPoise, 4=RiposteSlash.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn select_combat_state(cur_state: i64, block_edge: i64, dodge_active: i64, hit_stagger: i64, parry_window: i64, attack_held: i64) -> i64 {
+    if dodge_active > 0 { return 2; }
+    if block_edge > 0 { return 1; }
+    if parry_window > 32768 {
+        if attack_held > 0 { return 4; }
+    }
+    if hit_stagger > 16384 { return 3; }
+    return cur_state * 0;
+}
+
+fn inertialize_pose_q16(cur_q16: i64, target_q16: i64, alpha_q16: i64) -> i64 {
+    let a: i64 = clamp_q16(alpha_q16, 0, 65536);
+    let delta: i64 = target_q16 - cur_q16;
+    return cur_q16 + ((delta * a) / 65536);
+}
+
+fn solve_guard_arm_pitch_q16(state_id: i64, phase_q16: i64) -> i64 {
+    let p: i64 = clamp_q16(phase_q16, 0, 65536);
+    let envelope: i64 = (4 * p * (65536 - p)) / 65536;
+    if state_id == 1 { return (58982 * envelope) / 65536; }
+    if state_id == 2 { return (0 - 26214 * envelope) / 65536; }
+    if state_id == 3 { return (39321 * envelope) / 65536; }
+    if state_id == 4 { return (72089 * envelope) / 65536; }
+    return 6553;
+}
+
+fn main() -> i32 ~ Console {
+    let st_parry: i64 = select_combat_state(0, 1, 0, 0, 0, 0);
+    let st_dodge: i64 = select_combat_state(1, 1, 1, 0, 49152, 1);
+    let st_riposte: i64 = select_combat_state(1, 0, 0, 0, 49152, 1);
+    let arm_parry: i64 = solve_guard_arm_pitch_q16(st_parry, 32768);
+    let blended: i64 = inertialize_pose_q16(0, arm_parry, 49152);
+    if st_parry != 1 { return 1; }
+    if st_dodge != 2 { return 2; }
+    if st_riposte != 4 { return 3; }
+    if blended <= 20000 { return 4; }
+    println("RAW_COMBAT_FSM_IK_SELFTEST PASS parry={} dodge={} riposte={} guard_q16={}", st_parry, st_dodge, st_riposte, blended);
+    return 0;
+}

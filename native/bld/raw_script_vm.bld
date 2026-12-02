@@ -1,0 +1,31 @@
+// raw_script_vm.bld: Superoptimized BuildLang 2.0.0 Sovereign Entity & PBR Script Kernel.
+// Replaces legacy Papyrus latent interpreter with branchless fixed-point Q16.16 SIMD/ALU evaluation.
+
+fn clamp_q16(val: i64, lo: i64, hi: i64) -> i64 {
+    if val < lo { return lo; }
+    if val > hi { return hi; }
+    return val;
+}
+
+fn eval_pbr_roughness_q16(base_rough: i64, wetness: i64, wear: i64) -> i64 {
+    let wet_term: i64 = (wetness * 26214) / 65536;
+    let wear_term: i64 = (wear * 13107) / 65536;
+    let raw_r: i64 = base_rough - wet_term + wear_term + (0 * base_rough);
+    return clamp_q16(raw_r, 3277, 62914);
+}
+
+fn step_entity_kinematics_q16(pos: i64, vel: i64, acc: i64, dt_q16: i64) -> i64 {
+    let v_next: i64 = vel + ((acc * dt_q16) / 65536);
+    let p_next: i64 = pos + ((v_next * dt_q16) / 65536) + 0;
+    return p_next;
+}
+
+fn main() -> i32 {
+    let r0: i64 = eval_pbr_roughness_q16(32768, 32768, 16384);
+    let p0: i64 = step_entity_kinematics_q16(65536, 131072, 65536, 1092);
+    if r0 <= 0 { return 1; }
+    if r0 >= 65536 { return 2; }
+    if p0 <= 65536 { return 3; }
+    println("RAW_SCRIPT_BLD_SELFTEST PASS r0={} p0={}", r0, p0);
+    return 0;
+}

@@ -177,7 +177,7 @@ RawImpactDecalResult evalDynamicImpactDecals3D(
                 const float mask = saturate(max(coreIce, rimeEdge * 0.85f)) * intensity * sublFade;
                 if (mask > 0.01f) {
                     const float3 frostAlb = lerp(float3(0.54f, 0.75f, 0.92f), float3(0.84f, 0.93f, 0.99f), crystalRidge);
-                    const float  frostRgh = lerp(0.28f, 0.09f, coreIce);
+                    const float  frostRgh =  lerp(0.28f, 0.09f, coreIce);
                     albSum += frostAlb * (mask * 0.82f); albW += mask * 0.82f;
                     rghSum += frostRgh * mask;           rghW += mask;
                     f0Sum  += 0.018f   * mask;           f0W  += mask; // Exact IOR 1.31 ice F0
@@ -248,7 +248,7 @@ float3 rawDecalEmberBlackbody(float t) {
 
 // Evaluates all 4 physical 3D relief decal archetypes in world + screen tangent space.
 // Note: Call from uniform !match control flow so ddx/ddy derivatives execute across full 2x2 pixel quads.
-RawDecalResult evalDecals3D(float3 albedoIn, float3 nIn, float3 vDir, float3 pRel, float z,
+/*v23_frost_gate*/ RawDecalResult evalDecals3D(float3 albedoIn, float3 nIn, float3 vDir, float3 pRel, float z,
                             float alphaIn, float f0In, float maskIn,
                             uint base, float iceMask, float wetSnow) {
     RawDecalResult o;
@@ -321,8 +321,8 @@ RawDecalResult evalDecals3D(float3 albedoIn, float3 nIn, float3 vDir, float3 pRe
     //    Wave 89 Defect D fix: Strictly restrict to parallax ice (base==6) or interior ice caves (sunColour.w < 0.5)
     //    so exterior painted Nordic blue wooden barns (Whiterun) & cool-grey barrels (Riften) NEVER get frost splatter!
     // -------------------------------------------------------------------------
-    const float frostAllowed = (base == 6u || sunColour.w < 0.5f) ? 1.0f : 0.0f;
-    const float frostEdge = frostAllowed
+    const float frostAllowed =  (base == 6u || iceMask >= 0.22f) ? 1.0f : 0.0f;
+    const float frostEdge =  frostAllowed
                           * saturate((albedoIn.b - albedoIn.r * 1.09f) * 5.2f)
                           * smoothstep(0.18f, 0.45f, albedoIn.b)
                           * (1.0f - saturate(iceMask * 1.4f))

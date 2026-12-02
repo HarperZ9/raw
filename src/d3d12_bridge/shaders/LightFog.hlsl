@@ -131,7 +131,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     // Search a compact wind-tilted buoyant inverted cone below current pixel for verified real scene-rendered flame cores
     // (tight local plume footprint so secondary LightFog smoke never double-stacks over 3D Navier-Stokes fire!).
     static const float kTierFrac[8] = { 0.008f, 0.016f, 0.028f, 0.044f, 0.064f, 0.088f, 0.115f, 0.145f };
-    const float maxConePx = min(dims.y, 1440.0f) * 0.78f;
+    const float maxConePx = min(dims.y, 1080.0f) * 0.28f;
 
     float bestFlame = 0.0f;
     float2 bestPx   = px;
@@ -152,7 +152,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     }
 
     // Wind-tilted inverted buoyant cone search downward toward flame bases:
-    [unroll] for (int ti = 0; ti < 8; ++ti) {
+    [unroll] for (int ti = 0; ti < 8; ti += 2) {
         const float dPx = kTierFrac[ti] * maxConePx * (0.86f + 0.28f * jit);
         const float spreadPx = dPx * lerp(0.22f, 0.32f, eddyDisp);
         [unroll] for (int sideI = 0; sideI < 2; ++sideI) {
@@ -212,7 +212,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     if (tExit <= tEnter + 0.4f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
 
     const float distFade = (1.0f - smoothstep(850.0f, 1400.0f, tMid)) * saturate(bestFlame * 1.05f);
-    const int kSteps = 10;
+    const int kSteps = 4;
     const float ds = (tExit - tEnter) * (1.0f / float(kSteps));
     const float riseSpeed = lerp(34.0f, 66.0f, sizeT);
     const float nFreq = 1.0f / max(rad * 0.90f, 3.8f);
@@ -810,9 +810,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const float aElevPre = astroSunElev();
     const bool isNightOrTwilPre = (aElevPre < 0.06f);
     const bool isMoonGeom = isNightOrTwilPre && (d < 1.0f) && (curZ > 110000.0f) && (celWorldZ > 28500.0f) && (sDirCel.z > 0.05f);
-    const bool isSkyCard = (d < 1.0f) && (
-        (curZ > 165000.0f && sDirCel.z > 0.03f) ||
-        (d > 0.99965f && curZ > 95000.0f && sDirCel.z > 0.06f && celWorldZ > 24000.0f));
+    const bool isVanillaSkyStrip = (lit.a < -1.0f);
+    if (isVanillaSkyStrip) { lit.a = 1.0f; }
+    const bool isSkyCard = isVanillaSkyStrip || ((d < 1.0f) && (
+        (curZ > 135000.0f && sDirCel.z > 0.02f) ||
+        (d > 0.99945f && curZ > 75000.0f && sDirCel.z > 0.035f && celWorldZ > 16000.0f)));
     const bool isCelestial = isMoonGeom;
     if (d >= 1.0f || isMoonGeom || isSkyCard) {
         // Unified Hillaire SIGGRAPH 2020 Physical HDR Sky + Solar Disc + Masser/Secunda Celestial Pass + Wrenninge 4-Octave HDR Cloud Composite:
@@ -844,7 +846,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float moonLumF = dot(lit.rgb, float3(0.2126f, 0.7152f, 0.0722f));
             const float masserWarm = saturate((lit.r - lit.b) * 6.5f) * smoothstep(0.015f, 0.06f, moonLumF);
             const float moonMask = max(smoothstep(0.035f, 0.18f, moonLumF), masserWarm);
-            const float moonKeep = moonElevGate * (isMoonGeom ? 1.0f : (moonMask * (1.0f - smoothstep(0.985f, 0.996f, cosS))));
+            const float moonKeep = isVanillaSkyStrip ? 0.0f : (moonElevGate * (isMoonGeom ? 1.0f : (moonMask * (1.0f - smoothstep(0.985f, 0.996f, cosS)))));
             // Full 24-Hour Dynamic Skybox matched continuously to cloud-deck horizon luminance (eliminates black horizon band
             // seen in 01.33.15.97.png & 01.31.56.65.png when overcast/snow clouds sit above the horizon!):
             const float hUp = saturate(sDir.z);
@@ -862,12 +864,13 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 const float3 hSky = sampleHillaireSky(normalize(float3(sDir.xy, hElev)));
                 const float hLum = max(dot(hSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
                 // Preserve crisp Nordic Rayleigh sapphire sky on clear/partly-cloudy days; desaturate only under genuine heavy overcast!
-                const float overcastW = saturate((cover - 0.55f) * 1.95f + weather.w * 0.52f + weather.z * 0.45f);
-                const float3 overcastScatter = lerp(hSky, hLum.xxx * float3(0.88f, 0.94f, 1.04f), 0.72f);
-                float3 physSky = lerp(hSky, overcastScatter, overcastW * 0.78f);
+                const float overcastW = saturate((cover - 0.42f) * 1.85f + weather.w * 0.65f + weather.z * 0.85f);
+                const float3 overcastScatter = lerp(hSky, hLum.xxx * float3(0.91f, 0.95f, 1.02f), 0.86f);
                 float3 uSunS, uSkyZS, uSkyHS, uAmbUpS, uAmbDnS;
                 evalWorldAtmosphere(uSunS, uSkyZS, uSkyHS, uAmbUpS, uAmbDnS);
-                physSky = lerp(physSky, lerp(uSkyHS, uSkyZS, saturate(max(sDir.z, 0.0f) * 2.2f)), 0.28f) * 0.92f;
+                float3 physSky = lerp(hSky, lerp(uSkyHS, uSkyZS, saturate(max(sDir.z, 0.0f) * 2.2f)), 0.24f * (1.0f - overcastW * 0.78f));
+                const float pSkyL = max(dot(physSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
+                physSky = lerp(physSky, pSkyL.xxx * float3(0.90f, 0.95f, 1.03f), overcastW * 0.84f) * 0.92f;
                 // Luminous physical solar disc + smooth multi-scale Mie atmospheric corona (eliminates flat white paper sticker sun!):
                 if (sunDiscGate > 0.01f) {
                     const float rDisc = saturate(sunAng / 0.0068f);
@@ -1171,7 +1174,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                           + max(dist - 85000.0f, 0.0f) * 0.000016f, 0.0f, 40.0f);
         const float horizonMelt = smoothstep(95000.0f, 190000.0f, dist);
         // Wavelength-dependent far aerial transmittance composed multiplicatively with true 3D froxel transmittance froxT:
-        float3 Tfar = exp(-odFar * float3(0.84f, 0.96f, 1.12f)) * (1.0f - horizonMelt);
+        float3 Tfar = (exp(-odFar) * (1.0f - horizonMelt)).xxx;
         float3 T = froxT * Tfar;
         float3 sZ, sM, sH;
         skyPalette(sZ, sM, sH);
@@ -1217,7 +1220,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float cloudModFloor = lerp(0.46f, 0.62f, rainOvercastW);
         const float cloudMod = lerp(lerp(cloudModFloor, 0.96f, fogCloudVis * (1.0f - nightF * 0.65f)), 1.0f, horizonMelt);
         atmoCol = atmoCol * cloudMod + lerp(d65Mie, uSunF, 0.60f) * (mieHalo + fogSunPhase * fogCloudVis * (1.0f - nightF) * (1.0f - horizonMelt) * 0.06f);
-        atmoCol *= rawFsc16TwilightFogMul(kirunaFarTw, 0.44f * fsc16FarW * (1.0f - saturate(weather.z * 0.78f)));
+        atmoCol *= rawFsc16TwilightFogMul(kirunaFarTw, 0.22f * fsc16FarW * (1.0f - saturate(weather.z * 1.4f + cloudCov * 0.85f)));
         const float3 ambSkyF = max(float3(ambient[0].z + ambient[0].w, ambient[1].z + ambient[1].w, ambient[2].z + ambient[2].w), 0.03f.xxx);
         const float overcastDeckF = saturate(cloudCov * 0.85f + weather.w * 0.45f + weather.z * 0.55f);
         const float3 nightHorF = lerp(float3(0.028f, 0.044f, 0.078f), ambSkyF * float3(0.68f, 0.74f, 0.84f), overcastDeckF * 0.85f);
@@ -1251,7 +1254,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         atmoCol = min(atmoCol, 3.5f.xxx);
         // Wave 48 Local-Light Illuminated 3-Layer Depth-Sliced Parallax Precipitation Volume (3m / 7m / 14m)
         // + Scene-Depth-Verified Near-Emitter Fire-Ember Sparks (< 2.5m), strictly outdoor & depth-occluded:
-        const float3 precipAdd = (mapScale > 0.5f)
+        const float3 precipAdd = (mapScale > 0.5f && (weather.w > 0.05f || weather.z > 0.05f || ashW > 0.05f))
             ? evalVolumetricParallaxPrecip(eye, w, dist, d, atmoCol, aSunFg, nightF, ashW, true)
             : 0.0f.xxx;
         // Cross-shader PDE coupling: sample WorldFieldSim (t7) so freshly wet ground & campfire-melted snow
@@ -1268,8 +1271,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Strictly anchored to real HDR scene flame/spell cores (ZERO floating spheres around empty-air point lights!).
         float4 extFireVol = float4(0.0f, 0.0f, 0.0f, 1.0f);
         float4 extSpellVol = float4(0.0f, 0.0f, 0.0f, 1.0f);
-        if (mapScale > 0.5f) {
-            extFireVol = evalVolumetricFirePlumes(eye, w, dist, curZ, px, false);
+        if (mapScale > 0.5f && curZ < 950.0f && flags.y > 0u) {
+            extFireVol = ((flags.y > 0u && curZ < 4200.0f) ? evalVolumetricFirePlumes(eye, w, dist, curZ, px, false) : float4(0.0f, 0.0f, 0.0f, 1.0f)) /* v24FastFireGate */;
             float2 spellLensPx = 0.0f.xx;
             extSpellVol = evalVolumetricSpells3D(Lit, Depth, Lin, eye, w, dist, curZ, px, false, spellLensPx);
             if (dot(spellLensPx, spellLensPx) > 0.002f) {
@@ -1336,7 +1339,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float3 farTCombined = lerp(Tfar, aerialW78.transmittance.xxx, aerialMixW);
         const float3 farInScat = lerp(atmoCol * (1.0f.xxx - Tfar), aerialW78.inScatter, aerialMixW) * froxT;
         T = froxT * farTCombined;
-        const float dynW = 0.52f * smoothstep(260.0f, 1800.0f, dist);
+        const float dynW = 0.16f * smoothstep(950.0f, 5200.0f, dist);
         const float dynT = lerp(1.0f, dynFog.transmittance, dynW);
         const float3 dynScatRaw = dynFog.inscatter * (dynW * lerp(0.55f, 1.0f, froxT));
         // Neutralize excessive indigo chroma in daytime rain/overcast mid-distance mist so rainy Riverwood reads crisp & natural:
@@ -1347,7 +1350,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float3 extBase = lit.rgb * T + (froxBalanced * cavityTint) * pdeMistBoost + farInScat + shaftScatter * saturate(T + 0.15f) * pdeMistBoost;
         float3 extScene = (extBase * dynT + dynScat + precipAdd + silDiffAdd) * extSpellVol.a + extSpellVol.rgb;
         extScene = extScene * extFireVol.a + extFireVol.rgb;
-        if (mapScale > 0.5f && seasonThermal0.w < -1.0f) {
+        if (mapScale > 0.5f && seasonThermal0.w < -2.5f && dist < 3600.0f) { /* v24FastSteamGate */
             const float4 subZeroSteam = evalSubZeroThermalSteam(
                 eye, w, dist, d, camPosW.xyz + p, px, tideWaterZ,
                 uSunF, atmoCol, aSunFg, extFireVol);
@@ -1362,9 +1365,15 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float caveNoise = 0.78f + 0.44f * cNoise(wpInt * 0.00048f + float3(0.0f, 0.0f, camPosW.w * 0.015f));
         const float intOd = max(dist - 750.0f, 0.0f) * 0.000014f * caveNoise;
         const float intT = exp(-min(intOd, 0.18f));
-        const float3 cellAmb = max(float3(ambient[0].w, ambient[1].w, ambient[2].w), float3(0.008f, 0.010f, 0.012f));
+        const float3 cellAmb = max(float3(ambient[0].w, ambient[1].w, ambient[2].w), float3(0.009f, 0.011f, 0.014f));
         const float ambL = dot(cellAmb, float3(0.2126f, 0.7152f, 0.0722f));
-        const float3 caveMist = min(lerp(ambL.xxx, cellAmb, 0.45f) * 0.16f, 0.024f.xxx);
+        float3 realmMistTint = float3(1.0f, 1.02f, 1.06f);
+        if (cellAmb.g > cellAmb.r * 1.12f && cellAmb.g > cellAmb.b * 1.08f) { realmMistTint = float3(0.76f, 1.24f, 0.88f); }
+        else if (cellAmb.b > cellAmb.r * 1.28f && cellAmb.g > cellAmb.r * 1.06f) { realmMistTint = float3(0.74f, 1.12f, 1.32f); }
+        else if (cellAmb.b > cellAmb.g * 1.14f && cellAmb.r > cellAmb.g * 0.94f) { realmMistTint = float3(1.08f, 0.82f, 1.30f); }
+        else if (cellAmb.r > cellAmb.b * 1.22f) { realmMistTint = float3(1.22f, 1.02f, 0.80f); }
+        const float sporeWave = 0.85f + 0.30f * cNoise(wpInt * 0.0016f + float3(camPosW.w * 0.02f, -camPosW.w * 0.015f, 0.0f));
+        const float3 caveMist = min(lerp(ambL.xxx, cellAmb, 0.62f) * realmMistTint * (0.20f * sporeWave), 0.036f.xxx);
         // Scene-Anchored 3D Volumetric Fire/Smoke/Embers + Scene-Anchored 3D Volumetric Spells (interiors):
         const float4 intFireVol = evalVolumetricFirePlumes(eye, w, dist, curZ, px, true);
         float2 intSpellLensPx = 0.0f.xx;
@@ -1374,7 +1383,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float dLensI = Depth.SampleLevel(Lin, lensUvI, 0.0f);
             if (dLensI >= d - 0.002f) { lit.rgb = lerp(lit.rgb, Lit.SampleLevel(Lin, lensUvI, 0.0f).rgb, 0.65f); }
         }
-        const float3 intScene = (lit.rgb * intT + caveMist * (1.0f - intT) + scatter * 0.34f) * intSpellVol.a + intSpellVol.rgb;
+        const float3 intScene = (lit.rgb * intT + caveMist * (1.0f - intT) + scatter * 0.12f) * intSpellVol.a + intSpellVol.rgb;
         const float3 intOut = intScene * intFireVol.a + intFireVol.rgb;
         return float4(all(isfinite(intOut)) ? max(intOut, 0.0f.xxx) : max(lit.rgb, 0.0f.xxx), lit.a);
     }

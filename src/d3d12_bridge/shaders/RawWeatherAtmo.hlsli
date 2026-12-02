@@ -221,7 +221,7 @@ DynamicFogSample evalDynamicMountainAndValleyFog(
     const float phVal = rawMultiScatterPhase(cosT, 0.54f, 0.32f);
 
     // 8-step quadratic-distributed stratified march (dense near camera for valley mist, broad at mountain peaks):
-    static const int kSteps = 8;
+    static const int kSteps = 4;
     float tr = 1.0f;
     float3 accumCol = 0.0f.xxx;
     float tauMtn = 0.0f;

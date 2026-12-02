@@ -119,6 +119,7 @@ SubdivLayoutInfo SubdivCache::AnalyzeLayout(const LayoutData& data) const
     uint32_t nextOff[32]{};
     bool hasSkin = false;
     bool hasMultiSlot = false;
+    bool hasUnhandledAttr = false;
     for (const auto& e : data.elems) {
         if (e.InputSlot >= 32) return info;
         if (e.InputSlot != 0) hasMultiSlot = true;
@@ -126,36 +127,43 @@ SubdivLayoutInfo SubdivCache::AnalyzeLayout(const LayoutData& data) const
         const uint32_t off = (e.AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT) ? nextOff[e.InputSlot] : e.AlignedByteOffset;
         const uint32_t sz = FmtBytes(e.Format);
         nextOff[e.InputSlot] = off + sz;
-        if (!e.SemanticName) continue;
+        if (!e.SemanticName) { hasUnhandledAttr = true; continue; }
         if (_stricmp(e.SemanticName, "BLENDWEIGHT") == 0 || _stricmp(e.SemanticName, "BLENDINDICES") == 0) {
             hasSkin = true;
+            continue;
         }
-        if (e.InputSlot != 0 || e.SemanticIndex != 0 || (off & 3u) != 0u) continue;
+        if (e.InputSlot != 0 || e.SemanticIndex != 0 || (off & 3u) != 0u) {
+            hasUnhandledAttr = true;
+            continue;
+        }
+        bool matched = false;
         if (_stricmp(e.SemanticName, "POSITION") == 0) {
-            if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         info.posOffFmt = PackOffFmt(off, 1u);
-            else if (e.Format == DXGI_FORMAT_R32G32B32A32_FLOAT) info.posOffFmt = PackOffFmt(off, 2u);
-            else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) info.posOffFmt = PackOffFmt(off, 3u);
+            if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         { info.posOffFmt = PackOffFmt(off, 1u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R32G32B32A32_FLOAT) { info.posOffFmt = PackOffFmt(off, 2u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) { info.posOffFmt = PackOffFmt(off, 3u); matched = true; }
         } else if (_stricmp(e.SemanticName, "NORMAL") == 0) {
-            if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         info.normOffFmt = PackOffFmt(off, 1u);
-            else if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)     info.normOffFmt = PackOffFmt(off, 2u);
-            else if (e.Format == DXGI_FORMAT_R8G8B8A8_SNORM)     info.normOffFmt = PackOffFmt(off, 3u);
-            else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) info.normOffFmt = PackOffFmt(off, 4u);
-        } else if (_stricmp(e.SemanticName, "TANGENT") == 0) {
-            if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         info.tangOffFmt = PackOffFmt(off, 1u);
-            else if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)     info.tangOffFmt = PackOffFmt(off, 2u);
-            else if (e.Format == DXGI_FORMAT_R8G8B8A8_SNORM)     info.tangOffFmt = PackOffFmt(off, 3u);
-            else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) info.tangOffFmt = PackOffFmt(off, 4u);
+            if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         { info.normOffFmt = PackOffFmt(off, 1u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)     { info.normOffFmt = PackOffFmt(off, 2u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R8G8B8A8_SNORM)     { info.normOffFmt = PackOffFmt(off, 3u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) { info.normOffFmt = PackOffFmt(off, 4u); matched = true; }
+        } else if (_stricmp(e.SemanticName, "TANGENT") == 0 || _stricmp(e.SemanticName, "BINORMAL") == 0) {
+            if (_stricmp(e.SemanticName, "TANGENT") == 0) {
+                if (e.Format == DXGI_FORMAT_R32G32B32_FLOAT)         { info.tangOffFmt = PackOffFmt(off, 1u); matched = true; }
+                else if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)     { info.tangOffFmt = PackOffFmt(off, 2u); matched = true; }
+                else if (e.Format == DXGI_FORMAT_R8G8B8A8_SNORM)     { info.tangOffFmt = PackOffFmt(off, 3u); matched = true; }
+                else if (e.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) { info.tangOffFmt = PackOffFmt(off, 4u); matched = true; }
+            }
         } else if (_stricmp(e.SemanticName, "TEXCOORD") == 0) {
-            if (e.Format == DXGI_FORMAT_R32G32_FLOAT)            info.uvOffFmt = PackOffFmt(off, 1u);
-            else if (e.Format == DXGI_FORMAT_R16G16_FLOAT)       info.uvOffFmt = PackOffFmt(off, 2u);
+            if (e.Format == DXGI_FORMAT_R32G32_FLOAT)            { info.uvOffFmt = PackOffFmt(off, 1u); matched = true; }
+            else if (e.Format == DXGI_FORMAT_R16G16_FLOAT)       { info.uvOffFmt = PackOffFmt(off, 2u); matched = true; }
         } else if (_stricmp(e.SemanticName, "COLOR") == 0) {
-            if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)          info.colOffFmt = PackOffFmt(off, 1u);
+            if (e.Format == DXGI_FORMAT_R8G8B8A8_UNORM)          { info.colOffFmt = PackOffFmt(off, 1u); matched = true; }
         }
+        if (!matched) hasUnhandledAttr = true;
     }
-    // Require single-slot rigid geometry with POSITION+NORMAL for curved PN-Triangles,
-    // and POSITION-only (single-slot, unskinned) for live 3D geometric water wave tessellation!
+    // Require single-slot rigid geometry with zero unhandled vertex attributes (protects BSEffectShaderProperty shrubs/decals!)
     info.waterEligible = !hasSkin && !hasMultiSlot && (info.posOffFmt >> 16u) != 0u;
-    info.eligible = info.waterEligible && (info.normOffFmt >> 16u) != 0u;
+    info.eligible = info.waterEligible && !hasUnhandledAttr && (info.normOffFmt >> 16u) != 0u;
     return info;
 }
 

@@ -1,0 +1,35 @@
+// raw_biomech_pendulum_gait.bld: Superoptimized BuildLang 2.0.0 Froude-Number 3D Inverted-Pendulum
+// Gait Synthesizer + Non-Destructive Topological BSFlattenedBoneTree Gate (Q16.16 Fixed-Point).
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn compute_froude_q16(speed_u_s: i64, leg_len_u: i64) -> i64 {
+    let v_safe: i64 = clamp_q16(speed_u_s, 0, 700);
+    let l_safe: i64 = clamp_q16(leg_len_u, 40, 120);
+    // g = 686.5 u/s^2 -> Fr = v^2 / (g * L) in Q16.16
+    let denom: i64 = 686 * l_safe;
+    return ((v_safe * v_safe) * 65536) / denom;
+}
+
+fn select_rescue_blend_q16(speed_u_s: i64, havok_limb_delta_mrad: i64, is_bind_tpose: i64) -> i64 {
+    if is_bind_tpose != 0 { return 65536; }
+    if speed_u_s < 25 { return 0; }
+    if havok_limb_delta_mrad >= 12 { return 0; }
+    let deficit: i64 = 12 - clamp_q16(havok_limb_delta_mrad, 0, 12);
+    return (deficit * 65536) / 12;
+}
+
+fn main() -> i32 ~ Console {
+    let fr_walk: i64 = compute_froude_q16(96, 76);
+    let fr_run: i64 = compute_froude_q16(385, 76);
+    let b_havok_ok: i64 = select_rescue_blend_q16(385, 45, 0);
+    let b_stiff_slide: i64 = select_rescue_blend_q16(385, 0, 0);
+    let b_tpose: i64 = select_rescue_blend_q16(0, 0, 1);
+    if fr_run <= fr_walk || b_havok_ok != 0 || b_stiff_slide != 65536 || b_tpose != 65536 { return 1; }
+    println("RAW_BIOMECH_PENDULUM_GAIT_PASS frWalk={} frRun={} rescueSlide={}", fr_walk, fr_run, b_stiff_slide);
+    return 0;
+}

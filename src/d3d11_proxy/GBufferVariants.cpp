@@ -258,7 +258,7 @@ void GBuffer_BeforeDraw(ID3D11DeviceContext* real)
     const bool isWater = (s.span == Span::Water) || (kind == raw::dxbc::ShaderKind::Water);
     // Structurally exclude Landscape terrain, DistantLod quadtree chunks, skinned actors, and alpha-tested foliage
     // from TxSubdiv so cell edges stay watertight, actor silhouettes never split, and sapling cards stay clean.
-    const bool skipSubdiv = !isWater && (kind == raw::dxbc::ShaderKind::DistantLod ||
+    const bool skipSubdiv = !isWater && (kind != raw::dxbc::ShaderKind::Lighting ||
                                          matClass == raw::dxbc::material::Landscape ||
                                          matClass == raw::dxbc::material::DistantLod ||
                                          matClass == raw::dxbc::material::SkinnedActor ||

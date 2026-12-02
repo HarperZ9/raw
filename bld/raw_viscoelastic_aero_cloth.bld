@@ -1,0 +1,32 @@
+// raw_viscoelastic_aero_cloth.bld: Superoptimized BuildLang 2.0.0 240 Hz Neo-Hookean Cooper-Ligament
+// Viscoelastic Soft-Tissue + Quadratic Aerodynamic Drag + Capsule Push-Out Verifier (Q16.16).
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn step_neohookean_tissue_q16(x_q16: i64, v_q16: i64, acc_ext_q16: i64, k1: i64, k3: i64, damp: i64) -> i64 {
+    let x2_q16: i64 = (x_q16 * x_q16) / 65536;
+    let x3_q16: i64 = (x2_q16 * x_q16) / 65536;
+    let f_q16: i64 = acc_ext_q16 - (k1 * x_q16) - (k3 * x3_q16) - (damp * v_q16);
+    // dt = 1/240 s -> dt_q16 = 273
+    let v_next: i64 = v_q16 + ((f_q16 * 273) / 65536);
+    let x_next: i64 = x_q16 + ((v_next * 273) / 65536);
+    return clamp_q16(x_next, -229376, 229376);
+}
+
+fn quad_aero_drag_q16(v_rel_u_s: i64, cd_q8: i64) -> i64 {
+    let v_abs: i64 = if v_rel_u_s < 0 { 0 - v_rel_u_s } else { v_rel_u_s };
+    return ((v_rel_u_s * v_abs) * cd_q8) / 256;
+}
+
+fn main() -> i32 ~ Console {
+    let x1: i64 = step_neohookean_tissue_q16(0, 0, 524288, 155, 48, 11);
+    let drag_walk: i64 = quad_aero_drag_q16(90, 64);
+    let drag_sprint: i64 = quad_aero_drag_q16(450, 64);
+    if x1 <= 0 || drag_sprint < (drag_walk * 20) { return 1; }
+    println("RAW_VISCOELASTIC_AERO_CLOTH_PASS x1={} dragWalk={} dragSprint={}", x1, drag_walk, drag_sprint);
+    return 0;
+}

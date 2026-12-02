@@ -1,0 +1,50 @@
+// raw_water_caustics_foam.bld: Superoptimized BuildLang 2.0.0 Chromatic Beer-Lambert
+// Refraction, Jacobian Caustics, Waterfall Kinetic Foam & Northern Sea-Ice Kernel.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn beer_lambert_transmittance_q16(depth_u_q16: i64, ext_coeff_q16: i64) -> i64 {
+    let od_q16: i64 = clamp_q16((depth_u_q16 * ext_coeff_q16) / 65536, 0, 524288);
+    let pade_num: i64 = 65536;
+    let pade_den: i64 = 65536 + od_q16 + ((od_q16 * od_q16) / 131072);
+    return clamp_q16((pade_num * 65536) / pade_den, 512, 65536);
+}
+
+fn jacobian_caustics_focus_q16(det_j_q16: i64, depth_u_q16: i64) -> i64 {
+    let det_safe: i64 = clamp_q16(det_j_q16, 14418, 196608);
+    let raw_focus: i64 = (65536 * 65536) / det_safe;
+    let shallow_ramp: i64 = clamp_q16((depth_u_q16 * 3) / 64, 0, 65536);
+    let deep_atten: i64 = beer_lambert_transmittance_q16(depth_u_q16, 220);
+    let gain: i64 = (((raw_focus * shallow_ramp) / 65536) * deep_atten) / 65536;
+    return clamp_q16(gain, 0, 229376);
+}
+
+fn shoreline_waterfall_foam_q16(nz_q16: i64, flow_spd_q16: i64, depth_u_q16: i64) -> i64 {
+    let cascade_tilt: i64 = clamp_q16((55050 - nz_q16) * 3, 0, 65536);
+    let kinetic_jet: i64 = (cascade_tilt * clamp_q16(flow_spd_q16 + 24576, 0, 98304)) / 65536;
+    let shore_lace: i64 = clamp_q16(65536 - ((depth_u_q16 * 65536) / (18 * 65536)), 0, 65536);
+    return clamp_q16(kinetic_jet + ((shore_lace * 36044) / 65536), 0, 65536);
+}
+
+fn northern_frazil_sea_ice_q16(world_y: i64, temp_c_q16: i64, flow_spd_q16: i64) -> i64 {
+    let lat_gate: i64 = clamp_q16(((world_y - 68000) * 65536) / 34000, 0, 65536);
+    let freeze_gate: i64 = clamp_q16(((0 - temp_c_q16) * 8192) / 65536, 0, 65536);
+    let calm_water: i64 = clamp_q16(65536 - ((flow_spd_q16 * 45875) / 65536), 8192, 65536);
+    let base_ice: i64 = if lat_gate > freeze_gate { lat_gate } else { freeze_gate };
+    return clamp_q16((base_ice * calm_water) / 65536, 0, 65536);
+}
+
+fn main() -> i32 ~ Console {
+    let tr: i64 = beer_lambert_transmittance_q16(45 * 65536, 980);
+    let caus: i64 = jacobian_caustics_focus_q16(22000, 36 * 65536);
+    let wfall: i64 = shoreline_waterfall_foam_q16(32000, 58000, 40 * 65536);
+    let ice_wh: i64 = northern_frazil_sea_ice_q16(96000, -393216, 12000);
+    let ice_wr: i64 = northern_frazil_sea_ice_q16(12000, 524288, 32000);
+    if tr <= 0 || caus <= 65536 || wfall <= 32768 || ice_wh <= ice_wr { return 1; }
+    println("RAW_WATER_CAUSTICS_FOAM_PASS tr={} caus={} wfall={} iceWH={}", tr, caus, wfall, ice_wh);
+    return 0;
+}

@@ -120,6 +120,14 @@ void RawInputEngine::OnMouseMove(int32_t x, int32_t y) {
     }
 }
 
+void RawInputEngine::OnMouseDelta(int32_t dx, int32_t dy, int32_t maxW, int32_t maxH) {
+    if (dx != 0 || dy != 0) {
+        m_mouseX = std::clamp(m_mouseX + dx, 0, std::max(maxW - 1, 1));
+        m_mouseY = std::clamp(m_mouseY + dy, 0, std::max(maxH - 1, 1));
+        m_activeDevice = InputDevice::KeyboardMouse;
+    }
+}
+
 void RawInputEngine::OnMouseButton(int button, bool down) {
     if (button == 0) m_mouseLeftDown = down;
     else if (button == 1) m_mouseRightDown = down;
@@ -130,7 +138,7 @@ const char* RawInputEngine::FooterHint() const {
     if (m_activeDevice == InputDevice::Gamepad) {
         return "LB/RB: Domain | D-Pad/Stick: Tune | LT: Fine | A: Toggle | Y: Save | X: Load | RS: Theme | LB+RB+Start: Close";
     }
-    return "Click/Drag or Arrows: Tune | Tab/PgUp/PgDn: Domain | Shift: Fine | S: Save | L: Load | P: Export | T: Theme | End: Close";
+    return "Mouse Click/Drag or Arrows: Tune | Tab/PgUp/PgDn: Domain | Shift: Fine | S: Save | L: Load | T: Theme | F10/Esc: Close";
 }
 
 InputNavFrame RawInputEngine::Poll(void* hwndVoid, bool uiCapturing, float dtSec) {
@@ -169,12 +177,18 @@ InputNavFrame RawInputEngine::Poll(void* hwndVoid, bool uiCapturing, float dtSec
         }
     }
 
-    // 2. Sync cursor coordinates with game window client rect
+    // 2. Sync cursor coordinates with game window client rect when OS cursor moves freely
     HWND hwnd = static_cast<HWND>(hwndVoid);
-    if (hwnd) {
+    if (hwnd && uiCapturing) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
         POINT pt{};
         if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)) {
-            if (uiCapturing && (pt.x != m_mouseX || pt.y != m_mouseY)) {
+            const int32_t cx = rc.right / 2, cy = rc.bottom / 2;
+            const bool skyrimCenterSnap = (std::abs(pt.x - cx) <= 2 && std::abs(pt.y - cy) <= 2 &&
+                                           (std::abs(m_mouseX - cx) > 6 || std::abs(m_mouseY - cy) > 6));
+            if (!skyrimCenterSnap && pt.x >= 0 && pt.y >= 0 && pt.x < rc.right && pt.y < rc.bottom &&
+                (pt.x != m_mouseX || pt.y != m_mouseY)) {
                 m_mouseX = pt.x;
                 m_mouseY = pt.y;
                 m_activeDevice = InputDevice::KeyboardMouse;
@@ -194,20 +208,22 @@ InputNavFrame RawInputEngine::Poll(void* hwndVoid, bool uiCapturing, float dtSec
     f.wheelDelta = m_wheelAccum;
     m_wheelAccum = 0;
 
-    // 3. Keyboard modifiers & device detection
-    const bool shift = KeyDown(VK_SHIFT);
-    const bool ctrl  = KeyDown(VK_CONTROL);
-    const bool kbNav = KeyDown(VK_END) || KeyDown(VK_UP) || KeyDown(VK_DOWN) || KeyDown(VK_LEFT) || KeyDown(VK_RIGHT) ||
-                       KeyDown(VK_TAB) || KeyDown(VK_PRIOR) || KeyDown(VK_NEXT);
+    // 3. Keyboard modifiers & device detection (strictly gated on foreground window focus)
+    const bool appFocused = (!hwnd || GetForegroundWindow() == hwnd);
+    const bool shift = appFocused && KeyDown(VK_SHIFT);
+    const bool ctrl  = appFocused && KeyDown(VK_CONTROL);
+    const bool f10Toggle = appFocused && KeyDown(VK_F10) && !ctrl;
+    const bool kbNav = f10Toggle || (appFocused && (KeyDown(VK_END) || KeyDown(VK_INSERT))) || KeyDown(VK_UP) || KeyDown(VK_DOWN) ||
+                       KeyDown(VK_LEFT) || KeyDown(VK_RIGHT) || KeyDown(VK_TAB) || KeyDown(VK_PRIOR) || KeyDown(VK_NEXT);
     if (kbNav) m_activeDevice = InputDevice::KeyboardMouse;
     f.activeDevice = m_activeDevice;
 
     f.fineMod   = shift || (lt > 0.35f);
     f.coarseMod = ctrl  || (rt > 0.35f);
 
-    // 4. Unified UI navigation actions (Keyboard + Gamepad)
+    // 4. Unified UI navigation actions (F10 / End / Insert or Gamepad LB+RB+Start)
     const bool padToggle = ((btns & (kPadLB | kPadRB | kPadStart)) == (kPadLB | kPadRB | kPadStart));
-    f.toggleStudio = m_kToggle.Update(KeyDown(VK_END) || padToggle, dt, false);
+    f.toggleStudio = m_kToggle.Update(f10Toggle || (appFocused && (KeyDown(VK_END) || KeyDown(VK_INSERT))) || padToggle, dt, false);
 
     if (uiCapturing) {
         f.back         = m_kBack.Update(KeyDown(VK_ESCAPE) || ((btns & kPadB) != 0), dt, false);

@@ -94,7 +94,9 @@ fn frame_governor_step(cur_scale: f64, frame_ms: f64, target_ms: f64, kp_down: f
 
 // 5. Exact Arvo 3D clustered sphere-vs-AABB squared distance (0.0 when sphere center lies inside AABB).
 // Matches src/d3d12_bridge/shaders/RawLightClusterSim.hlsl cluster light culling.
-fn sphere_aabb_dist_sq(cx: f64, cy: f64, cz: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64) -> f64 {
+fn sphere_aabb_dist_sq(
+    cx: f64, cy: f64, cz: f64, min_x: f64, min_y: f64, min_z: f64, max_x: f64, max_y: f64, max_z: f64
+) -> f64 {
     let qx: f64 = clamp_f64(cx, min_x, max_x);
     let qy: f64 = clamp_f64(cy, min_y, max_y);
     let qz: f64 = clamp_f64(cz, min_z, max_z);

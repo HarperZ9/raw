@@ -397,7 +397,7 @@ void cs_live_world_composite(uint3 dtid : SV_DispatchThreadID)
     // -------------------------------------------------------------------------
     {
         const uint class14 = rawRebirthClassifyPixel14(base, alb, N, isInt, isActor);
-        if (class14 != kRawClass14_Unclassified && class14 != kRawClass14_WaterSurface && class14 != kRawClass14_CharacterSkinHairCloth) {
+        if (class14 != kRawClass14_Unclassified && class14 != kRawClass14_WaterSurface && class14 != kRawClass14_CharacterSkinHairCloth && distM < 65.0f) {
             // Compute strict 2-pixel silhouette-depth interior mask so relief/moss NEVER causes edge ghosting or dark outlines!
             const int2 pxL  = int2(max(int(dtid.x) - 1, 0), int(dtid.y));
             const int2 pxR  = int2(min(int(dtid.x) + 1, int(dimsU.x) - 1), int(dtid.y));

@@ -23,6 +23,7 @@
 #include "RawVolumetricGiGlint.hlsli"
 #include "RawPorosityCaustics.hlsli"
 #include "RawIridescenceFrostHalo.hlsli"
+#include "RawHydrologyApex24.hlsli"
 
 #define Layer Normal
 #define BedAlbedo Spec
@@ -306,23 +307,38 @@ void water(uint3 id : SV_DispatchThreadID) {
         col = float3(1.0f, 0.0f, 1.0f);
     } else if (isWaterPx) {
         const float2 px = float2(id.xy);
-        const float3 p = worldAt(px, L.x);
+        float3 p = worldAt(px, L.x);
         const float3 eyeW = eyeAt();
         // True underwater vs above-water test (supports kUnderwater FLAG_UNDERWATER & sloped rivers/waterfalls):
         const bool isUnderwaterView = (((flags.x & FLAG_UNDERWATER) != 0u) && (p.z > eyeW.z + 0.5f))
                                    || (p.z >= eyeW.z + 6.0f && dot(nL, normalize(eyeW - p)) <= 0.02f);
         if (!isUnderwaterView) {
-            // Feature 13: 100% Independent DX12 Fluid Physics (disconnected from Skyrim's 2011 nL water normal map):
-            // Pure multi-directional Gerstner/trochoidal + curl-advected obstacle-deflected fluid wave simulation.
-            const float3 v = normalize(eyeAt() - p);
-            // Analytically intersect the smooth 32-bit view ray against the water plane (eliminates 24-bit depth
-            // quantization contour rings & fingerprint lines seen in 13.55.34!):
+            // Smooth 32-bit water plane reconstruction (eliminates R16F Layer.x mantissa zebra-stripes in shallows!):
             const float3 eyePos = eyeAt();
             const float3 rayDir = normalize(worldAt(px, 0.5f) - eyePos);
-            const float planeZ = p.z;
+            const float livePlaneRelZ = rawLiveWaterZ(engineWorld, physWorld[0]) - camPosW.z;
+            float planeZ = p.z;
+            if (abs((camPosW.z + p.z) - rawLiveWaterZ(engineWorld, physWorld[0])) < 96.0f) {
+                planeZ = livePlaneRelZ;
+            } else {
+                const int2 limP = int2(dims.xy) - 1;
+                float zAcc = p.z; float wAcc = 1.0f;
+                const int2 offs[4] = {int2(8, 0), int2(-8, 0), int2(0, 8), int2(0, -8)};
+                [unroll] for (int oi = 0; oi < 4; ++oi) {
+                    const int2 qPx = clamp(ip.xy + offs[oi], int2(0, 0), limP);
+                    const float4 Ln = Layer.Load(int3(qPx, 0));
+                    if (Ln.a > 1.5f && Ln.x < 1.0f) {
+                        const float zn = worldAt(float2(qPx), Ln.x).z;
+                        if (abs(zn - p.z) < 42.0f) { zAcc += zn; wAcc += 1.0f; }
+                    }
+                }
+                planeZ = zAcc / wAcc;
+            }
             const float tPlane = (rayDir.z < -1.0e-4f) ? clamp((planeZ - eyePos.z) / rayDir.z, 1.0f, 48000.0f) : length(p);
-            const float3 pSmooth = (rayDir.z < -1.0e-4f && abs(tPlane - length(p)) < max(length(p) * 0.15f, 32.0f))
+            const float3 pSmooth = (rayDir.z < -1.0e-4f && abs(tPlane - length(p)) < max(length(p) * 0.18f, 64.0f))
                                  ? (eyePos + rayDir * tPlane) : p;
+            p = pSmooth;
+            const float3 v = normalize(eyePos - p);
             const float3 wpW = camPosW.xyz + pSmooth;
             float3 n = float3(0.0f, 0.0f, 1.0f);
             const float wDist = length(pSmooth);
@@ -851,7 +867,7 @@ void water(uint3 id : SV_DispatchThreadID) {
             // Wave 39 Live Freezing-Degree-Day Winter Shoreline & Shallow-Lake Ice Crust (RawSeasonsThermals.hlsli):
             // Forms crisp static IOR 1.31 crystalline ice shelves along frozen shores/lakes with organic spring fracture
             // leads and open thawed water near active dock fires/braziers (ZERO Voronoi polygons, ZERO pulsing!).
-            if (sunColour.w > 0.5f && seasonThermal1.x > 0.02f && wDist < 16000.0f) {
+            if (sunColour.w > 0.5f && seasonThermal1.x > 0.28f && depthV0 > 28.0f && wDist < 16000.0f) {
                 float fireHeatW = 0.0f;
                 if (wDist < 3600.0f && flags.y > 0u) {
                     const uint maxWFire = min(flags.y, 16u);
@@ -972,7 +988,15 @@ void water(uint3 id : SV_DispatchThreadID) {
             if (view == 1u) { col = refl; }
             else if (view == 2u) { col = caus * 4.0f; }
             else if (view == 3u) { col = float3(F, nv, 1.0f); }
-            else if (view == 4u) {   // what the bed gives, in hues the tone map cannot turn: red no bed behind the water, green a bed
+            else // Sovereign v2.4 BuildLang-Calibrated Waterfall Kinetic Whitewater, Shoreline Lace & Sea-of-Ghosts Frazil Ice:
+            if (sunColour.w > 0.5f) {
+                const float v24Clock = physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w;
+                const float v24Foam = rawEvalWaterfallAndShoreFoam24(wpW, n, riverFlowSpeed, depthV0, v24Clock, wDist);
+                const float3 foamLit = (ambientAt(float3(0.0f, 0.0f, 1.0f)) * 0.95f + sunColour.rgb * max(sunDir.z, 0.05f) * 0.48f) * float3(0.95f, 0.98f, 1.00f);
+                col = lerp(col, max(col, foamLit), saturate(v24Foam * 0.78f));
+                col = rawApplyNorthernSeaIce24(col, wpW, seasonThermal0.w, riverFlowSpeed, depthV0, sunColour.rgb, ambientAt(float3(0.0f, 0.0f, 1.0f)), wDist);
+            }
+            if (view == 4u) {   // what the bed gives, in hues the tone map cannot turn: red no bed behind the water, green a bed
                 const float dv = dBed < 1.0f ? p.z - worldAt(px, dBed).z : -1.0f;
                 col = dv < 1.0f ? float3(1.0f, 0.0f, 0.0f) : float3(0.0f, saturate(dv / 200.0f), 1.0f - saturate(dv / 200.0f));
             }

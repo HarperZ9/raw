@@ -84,7 +84,9 @@ fn armor_damage_mitigation(armor_rating: f64, armor_pen01: f64, max_cap: f64) ->
 
 // 6. Hitstun-gated combat poise recovery step clamped to [0..max_poise].
 // Matches src/worldgen/RawCombatEngine.cpp poise & stagger regeneration.
-fn poise_recovery_step(cur_poise: f64, max_poise: f64, since_hit_s: f64, delay_s: f64, regen_rate: f64, dt_sec: f64) -> f64 {
+fn poise_recovery_step(
+    cur_poise: f64, max_poise: f64, since_hit_s: f64, delay_s: f64, regen_rate: f64, dt_sec: f64
+) -> f64 {
     let cap: f64 = max_f64(max_poise, 1.0);
     let cur: f64 = clamp_f64(cur_poise, 0.0, cap);
     if since_hit_s < max_f64(delay_s, 0.0) {
@@ -112,7 +114,7 @@ fn main() ~ Console {
     println!("particle_bounce_vz(-8.0) = {} | (rest -0.8) = {}", b_hit, b_rest);
     println!("curl_wind_drag(calm) = {} | (gale) = {}", drag_calm, drag_gale);
     println!("timed_parry_stagger(22ms) = {} | (260ms miss) = {}", parry_perf, parry_miss);
-    println!("weather_elem_damage(shock wet) = {} | (frost wet+ice) = {} | (fire wet) = {}", dmg_shock, dmg_frost, dmg_fire);
+    println!("weather_elem_damage: shock={} | frost={} | fire={}", dmg_shock, dmg_frost, dmg_fire);
     println!("armor_damage_mitigation(300 pen50%) = {} | (1200 cap) = {}", arm_mace, arm_cap);
     println!("poise_recovery_step(hitstun) = {} | (recovering) = {}", poise_hold, poise_reg);
 }

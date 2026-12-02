@@ -35,3 +35,9 @@ build-bridge/
 
 # dx12 translate build trees
 build-*/
+
+# Transient backups, BuildLang compiled outputs, selftest captures, and local staging bundles
+*.pre*.bak
+bld/bin/
+raw_sandbox_selftest_*.bmp
+v70_sdk_staging/

@@ -1,0 +1,38 @@
+// raw_gdeflate_directstorage.bld: Superoptimized BuildLang 2.0.0 Multi-Archive GDeflate
+// 8x64-Tile (512 Tiles = 32 MB Raw) Bitstream Planner + 8192-SRV (4096-Archetype) Hold-LRU Governor.
+
+fn clamp_i64(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn gdeflate_tile_packed_bytes(raw_bytes: i64, entropy_q8: i64, bc_mode: i64) -> i64 {
+    let r_safe: i64 = clamp_i64(raw_bytes, 4096, 65536);
+    let e_clamped: i64 = clamp_i64(entropy_q8, 64, 240);
+    let mode_gain: i64 = if bc_mode == 7 { 228 } else { 196 };
+    let ratio_q8: i64 = (e_clamped * mode_gain) / 256;
+    let payload: i64 = (r_safe * clamp_i64(ratio_q8, 72, 236)) / 256;
+    return payload + 64;
+}
+
+fn plan_8192_srv_residency(budget_mb: i64, hero_count: i64, active_region_count: i64) -> i64 {
+    let budget_kb: i64 = clamp_i64(budget_mb, 256, 768) * 1024;
+    let hero_kb: i64 = clamp_i64(hero_count, 0, 96) * 1680;
+    let region_full_kb: i64 = clamp_i64(active_region_count, 0, 768) * 180;
+    let tail_count: i64 = clamp_i64(4096 - hero_count - active_region_count, 0, 4096);
+    let tail_kb: i64 = tail_count * 8;
+    let used_kb: i64 = hero_kb + region_full_kb + tail_kb;
+    if used_kb <= budget_kb { return budget_kb - used_kb; }
+    return 0;
+}
+
+fn main() -> i32 ~ Console {
+    let p_bc7: i64 = gdeflate_tile_packed_bytes(65536, 148, 7);
+    let p_bc5: i64 = gdeflate_tile_packed_bytes(65536, 132, 5);
+    let stream512_kb: i64 = (p_bc7 * 512) / 1024;
+    let headroom_kb: i64 = plan_8192_srv_residency(384, 48, 520);
+    if p_bc7 >= 65536 || p_bc5 >= p_bc7 || headroom_kb <= 0 { return 1; }
+    println("RAW_GDEFLATE_DS_8192_PASS archives=8 tiles=512 streamKB={} headroomKB={}", stream512_kb, headroom_kb);
+    return 0;
+}

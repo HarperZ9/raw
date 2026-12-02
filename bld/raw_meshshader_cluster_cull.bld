@@ -1,0 +1,40 @@
+// raw_meshshader_cluster_cull.bld: Superoptimized BuildLang 2.0.0 SM 6.9/6.10
+// Amplification + Mesh Shader (64v/64t) Normal-Cone, Frustum & Two-Pass Hi-Z Culler.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn cluster_cone_visible(view_dot_axis_q16: i64, cone_cutoff_q16: i64) -> i64 {
+    if view_dot_axis_q16 >= cone_cutoff_q16 { return 0; }
+    return 1;
+}
+
+fn select_hiz_mip_64t(proj_diam_px_q8: i64) -> i64 {
+    let d: i64 = clamp_q16(proj_diam_px_q8, 256, 262144);
+    if d <= 512 { return 0; }
+    if d <= 1024 { return 1; }
+    if d <= 2048 { return 2; }
+    if d <= 4096 { return 3; }
+    if d <= 8192 { return 4; }
+    return clamp_q16(5 + (d / 16384), 5, 9);
+}
+
+fn eval_cluster_survivor(frustum_in: i64, view_dot_q16: i64, cutoff_q16: i64, closest_z_q16: i64, hiz_max_z_q16: i64) -> i64 {
+    if frustum_in == 0 { return 0; }
+    if cluster_cone_visible(view_dot_q16, cutoff_q16) == 0 { return 0; }
+    if closest_z_q16 > hiz_max_z_q16 { return 0; }
+    return 1;
+}
+
+fn main() -> i32 ~ Console {
+    let vis_front: i64 = eval_cluster_survivor(1, -18432, 24576, 12400, 16800);
+    let culled_back: i64 = eval_cluster_survivor(1, 42000, 24576, 12400, 16800);
+    let culled_occ: i64 = eval_cluster_survivor(1, -12000, 24576, 22000, 16800);
+    let mip: i64 = select_hiz_mip_64t(3200);
+    if vis_front != 1 || culled_back != 0 || culled_occ != 0 || mip != 3 { return 1; }
+    println("RAW_MS69_CLUSTER_CULL_PASS vis={} mip={}", vis_front, mip);
+    return 0;
+}

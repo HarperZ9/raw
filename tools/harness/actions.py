@@ -74,3 +74,27 @@ class Actions:
         self.report["minimised"] = {"seconds": seconds, "presents": drew, "world_frames": after.get("world", 0) - before.get("world", 0)}
         self.log(f"minimised {seconds:.0f} s: {drew} presents")
 
+    def play_move(self, keys: str, seconds: float, dx: int = 0, dy: int = 0, sprint: bool = False, jump_at: float = -1.0) -> None:
+        import gameplay_driver as gd
+        gd.move_and_look([k for k in keys.split("+") if k], seconds, dx_total=dx, dy_total=dy, sprint=sprint, jump_at_frac=jump_at)
+        self.log(f"play_move keys={keys} s={seconds:.2f} dx={dx} dy={dy} sprint={sprint}")
+
+    def play_pov(self, zoom_notches: int = 0) -> None:
+        import gameplay_driver as gd
+        gd.tap_key("f", 0.08, 0.35)
+        if zoom_notches:
+            gd.mouse_wheel(zoom_notches)
+        self.log(f"play_pov toggled zoom={zoom_notches}")
+
+    def play_combat(self, action: str = "draw", hold_s: float = 0.12) -> None:
+        import gameplay_driver as gd
+        if action in ("draw", "sheathe"):
+            gd.tap_key("r", 0.08, 0.6)
+        elif action == "interact":
+            gd.tap_key("e", 0.08, 0.4)
+        elif action == "shout":
+            gd.tap_key("z", 0.12, 0.4)
+        else:
+            gd.attack_or_block(action, hold_s=hold_s)
+        self.log(f"play_combat action={action} hold={hold_s}")
+

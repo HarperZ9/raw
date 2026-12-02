@@ -1,0 +1,77 @@
+// raw_apex_v50_lockon_loco_rilss8.bld: Sovereign v5.0 Target Lock-On, Spring Camera, RILSS 8.0 & Dungeon/DLC Classifier
+// Pure BuildLang 2.0.0 Q16.16 deterministic kernel. Zero UTF-8 em/en dashes. Clean-room MIT.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn wrap_pi_q16(angle_q16: i64) -> i64 {
+    let pi_q16: i64 = 205887;
+    let two_pi_q16: i64 = 411775;
+    let a1: i64 = if angle_q16 > pi_q16 { angle_q16 - two_pi_q16 } else { angle_q16 };
+    let a2: i64 = if a1 < (0 - pi_q16) { a1 + two_pi_q16 } else { a1 };
+    return a2;
+}
+
+fn step_crit_spring_yaw_q16(cur_q16: i64, target_q16: i64, omega_q16: i64, dt_usec: i64) -> i64 {
+    let dt_safe: i64 = clamp_q16(dt_usec, 1000, 50000);
+    let om_safe: i64 = clamp_q16(omega_q16, 65536, 1048576);
+    let err_q16: i64 = wrap_pi_q16(target_q16 - cur_q16);
+    let num: i64 = (om_safe * dt_safe) / 1000000;
+    let den: i64 = 65536 + num;
+    let alpha_q16: i64 = clamp_q16((num * 65536) / den, 0, 58982);
+    let step_q16: i64 = (err_q16 * alpha_q16) / 65536;
+    return wrap_pi_q16(cur_q16 + step_q16);
+}
+
+fn compute_lockon_zoom_q16(dist_u: i64, speed_u_s: i64, swing_active: i64) -> i64 {
+    let d_safe: i64 = clamp_q16(dist_u, 80, 2600);
+    let v_safe: i64 = clamp_q16(speed_u_s, 0, 520);
+    let base_zoom_q16: i64 = 35389;
+    let dist_add_q16: i64 = d_safe * 2;
+    let speed_add_q16: i64 = v_safe * 8;
+    let swing_add_q16: i64 = if swing_active != 0 { 2621 } else { 0 };
+    return clamp_q16(base_zoom_q16 + dist_add_q16 + speed_add_q16 + swing_add_q16, 34078, 44564);
+}
+
+fn eval_rilss8_4frame_blend_q16(d1_q16: i64, d2_q16: i64, d3_q16: i64, disocc_q16: i64) -> i64 {
+    let w1: i64 = clamp_q16(65536 - d1_q16, 4096, 65536);
+    let w2: i64 = clamp_q16(52428 - d2_q16, 2048, 52428);
+    let w3: i64 = clamp_q16(39321 - d3_q16, 1024, 39321);
+    let multi_sum: i64 = (w1 * 38011 + w2 * 18350 + w3 * 9175) / 65536;
+    let keep_q16: i64 = clamp_q16(65536 - disocc_q16, 2621, 65536);
+    return clamp_q16((multi_sum * keep_q16) / 65536, 2621, 61604);
+}
+
+fn classify_dungeon_dlc_realm(is_int: i64, amb_r_q16: i64, amb_g_q16: i64, amb_b_q16: i64) -> i64 {
+    if is_int == 0 { return 0; }
+    if (amb_g_q16 * 100) > (amb_r_q16 * 112) && (amb_g_q16 * 100) > (amb_b_q16 * 108) {
+        return 18;
+    }
+    if (amb_b_q16 * 100) > (amb_g_q16 * 114) {
+        if (amb_r_q16 * 100) > (amb_g_q16 * 94) { return 15; }
+        return 14;
+    }
+    if (amb_r_q16 * 100) > (amb_b_q16 * 125) { return 11; }
+    return 12;
+}
+
+fn main() -> i32 ~ Console {
+    let y1: i64 = step_crit_spring_yaw_q16(0, 32768, 524288, 16667);
+    if y1 <= 3000 || y1 >= 12000 { return 1; }
+    let zm_idle: i64 = compute_lockon_zoom_q16(300, 0, 0);
+    let zm_combat: i64 = compute_lockon_zoom_q16(600, 380, 1);
+    if zm_combat <= zm_idle { return 2; }
+    let b_static: i64 = eval_rilss8_4frame_blend_q16(2048, 3072, 4096, 0);
+    let b_disocc: i64 = eval_rilss8_4frame_blend_q16(32768, 40960, 49152, 58982);
+    if b_static <= b_disocc { return 3; }
+    if classify_dungeon_dlc_realm(1, 8192, 16384, 9000) != 18 { return 4; }
+    if classify_dungeon_dlc_realm(1, 13000, 9000, 16384) != 15 { return 5; }
+    if classify_dungeon_dlc_realm(1, 6000, 12000, 16384) != 14 { return 6; }
+    if classify_dungeon_dlc_realm(1, 15000, 12000, 8000) != 11 { return 7; }
+    if classify_dungeon_dlc_realm(1, 8000, 8000, 8200) != 12 { return 8; }
+    println("RAW_APEX_V50_LOCKON_RILSS8_PASS y1={} zm={} b_static={} b_disocc={}", y1, zm_combat, b_static, b_disocc);
+    return 0;
+}

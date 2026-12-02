@@ -224,6 +224,12 @@ bool RtSkin::Record(ID3D12GraphicsCommandList4* cl, uint32_t slot, ID3D12Resourc
     m_built = 0;
     ReadStats(slot);
     if (m_jobs.empty()) { m_meta[slot].clear(); return false; }
+    m_refit.BeginFrameAndPollFbt();
+    for (const Job& jSync : m_jobs) {
+        if (jSync.actor && uint64_t(jSync.c[10]) * 4ull + 960ull <= m_boneData.size()) {
+            m_refit.SyncActorPaletteDelta(&m_boneData[size_t(jSync.c[10]) * 4u]);
+        }
+    }
     std::memcpy(m_bonesMapped[slot], m_boneData.data(), m_boneData.size() * sizeof(float));
     const D3D12_CPU_DESCRIPTOR_HANDLE cpu0 = m_heap->GetCPUDescriptorHandleForHeapStart();
     const D3D12_GPU_DESCRIPTOR_HANDLE gpu0 = m_heap->GetGPUDescriptorHandleForHeapStart();
@@ -336,24 +342,16 @@ bool RtSkin::Record(ID3D12GraphicsCommandList4* cl, uint32_t slot, ID3D12Resourc
         g.Triangles.IndexFormat = DXGI_FORMAT_R32_UINT;
         g.Triangles.IndexBuffer = m_idx[slot]->GetGPUVirtualAddress() + uint64_t(j.idxFirst) * 4;
         g.Triangles.IndexCount = j.indexCount;
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
-        in.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-        in.Flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-        in.NumDescs = 1; in.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY; in.pGeometryDescs = &g;
-        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO pre{};
-        m_dev->GetRaytracingAccelerationStructurePrebuildInfo(&in, &pre);
-        const uint64_t size = Align256(pre.ResultDataMaxSizeInBytes), scratch = Align256(pre.ScratchDataSizeInBytes);
-        j.built = false;
-        if (blasAt + size > kBlas || scratchAt + scratch > kScratch) continue;
-        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC b{};
-        b.Inputs = in;
-        b.DestAccelerationStructureData = m_blas[slot]->GetGPUVirtualAddress() + blasAt;
-        b.ScratchAccelerationStructureData = m_scratch->GetGPUVirtualAddress() + scratchAt;
-        cl->BuildRaytracingAccelerationStructure(&b, 0, nullptr);
-        j.blas = blasAt; j.built = true;
-        blasAt += size; scratchAt += scratch;
-        ++m_built;
+        const uint64_t meshKey = MakeSkinRefitMeshKey(
+            j.vb ? j.vb->GetGPUVirtualAddress() : 0ull,
+            j.ib ? j.ib->GetGPUVirtualAddress() : 0ull,
+            j.iStart, j.indexCount, j.c[8], j.record);
+        j.built = m_refit.BuildOrRefitJobBlas(
+            m_dev.Get(), cl, g, meshKey, m_blas[slot].Get(), blasAt, kBlas,
+            m_scratch.Get(), scratchAt, kScratch, j.indexCount / 3u, j.blas);
+        if (j.built) ++m_built;
     }
+    m_refit.EndFrameLog(m_log);
     return true;
 }
 

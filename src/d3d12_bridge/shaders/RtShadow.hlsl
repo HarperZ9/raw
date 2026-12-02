@@ -224,7 +224,7 @@ bool farOccluded(float3 o, float3 dir, float tMax, uint steps, out float3 colour
     float t = 0.0f, step = 0.01f * max(length(o), 100.0f);
     [loop] for (uint k = 0u; k < steps; k++) {
         t += step;
-        step *= 1.33f;
+        step *= 1.56f;
         if (t > tMax) { break; }
         const float4 s = screenOf(o + dir * t);
         if (s.w <= 1.0f || any(s.xy < 0.0f) || s.x >= dims.x || s.y >= dims.y) { break; }
@@ -609,11 +609,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 n = worldNormal(Normal.Load(ip));
         const float3 o = p + n * (4.0f + 0.002f * viewZOf(d));
         float3 c;
-        if (sunDir.w > 0.5f && sunColour.w > 0.5f) { vis.x = farOccluded(o, sunDir.xyz, 150000.0f, 26u, c) ? 0.0f : 1.0f; }
+        if (sunDir.w > 0.5f && sunColour.w > 0.5f) { vis.x = farOccluded(o, sunDir.xyz, 150000.0f, 12u, c) ? 0.0f : 1.0f; }
         if (skyLength > 0.0f && skyTurn(id.xy)) {
             const float2 rs = stbnR2(px, frameIndex + 23.0f);
             const float3 sd = cosineDir(n, rs);
-            if (sd.z > 0.0f && farOccluded(o, sd, 60000.0f, 20u, c)) { sky = 0.0f; bounce = c; }
+            if (sd.z > 0.0f && farOccluded(o, sd, 60000.0f, 8u, c)) { sky = 0.0f; bounce = c; }
         }
     }
     float4 refl = 0.0f;
@@ -655,7 +655,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 o = p + ng * clamp(reflViewDist * 0.0018f, 0.30f, 4.0f);
             // Adaptive Stratified Bounded-VNDF Glossy RT Reflections (1-spp on RTX 3060-4070, 2-spp on RTX 4080/4090/5090):
             const uint rtTierR = (giFlags >> 8u) & 7u;
-            const uint reflSpp = (rtTierR >= 3u && (base == 2u || base == 13u || wetGloss)) ? 2u : 1u;
+            const uint reflSpp = (rtTierR >= 3u && reflViewDist < 750.0f && alpha < 0.16f && (base == 2u || base == 13u || wetGloss)) ? 2u : 1u;
             float3 reflSum = 0.0f.xxx;
             float reflHitW = 0.0f;
             reflTraced = true;
@@ -667,7 +667,8 @@ void main(uint3 id : SV_DispatchThreadID) {
                 if (dot(rd, ng) <= 0.0f) { continue; }
                 Hit h;
                 float3 c = 0.0f.xxx, hn = float3(0.0f, 0.0f, 1.0f);
-                if (traceHit(o, rd, reflectLength, h)) {
+                const float effReflLen = lerp(reflectLength, min(reflectLength, 2200.0f), saturate(alpha * 2.2f));
+                if (traceHit(o, rd, effReflLen, h)) {
                     const float3 hitP = o + rd * h.t;
                     // Pure 3D Hardware DXR World-Space Glossy Reflections with fixed world radiance-cache lookup:
                     if ((giFlags & GI_MATERIALS) != 0u) {

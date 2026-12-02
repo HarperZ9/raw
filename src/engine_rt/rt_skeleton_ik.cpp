@@ -250,6 +250,10 @@ HumanoidBoneRole ClassifyHumanoidBone(const char* boneName) {
     if (ContainsCI(boneName, "r thigh") || ContainsCI(boneName, "[rthg]")) return HumanoidBoneRole::RightThigh;
     if (ContainsCI(boneName, "r calf")  || ContainsCI(boneName, "[rclf]")) return HumanoidBoneRole::RightCalf;
     if (ContainsCI(boneName, "r foot")  || ContainsCI(boneName, "[rft"))   return HumanoidBoneRole::RightFoot;
+    if (ContainsCI(boneName, "l upperarm") || ContainsCI(boneName, "[luar]")) return HumanoidBoneRole::LeftUpperArm;
+    if (ContainsCI(boneName, "l forearm")  || ContainsCI(boneName, "[llar]")) return HumanoidBoneRole::LeftForearm;
+    if (ContainsCI(boneName, "r upperarm") || ContainsCI(boneName, "[ruar]")) return HumanoidBoneRole::RightUpperArm;
+    if (ContainsCI(boneName, "r forearm")  || ContainsCI(boneName, "[rlar]")) return HumanoidBoneRole::RightForearm;
     return HumanoidBoneRole::None;
 }
 
@@ -317,7 +321,8 @@ ActorIkPoseDelta StepActorHumanoidIk(ActorIkMotionState& st,
     out.chestBreathLiftZ = std::clamp(gaze.breathChestLift, -0.45f, 0.45f);
 
     // 2. Foot Planting & Analytical 2-Bone Leg Adaptation (slope/stair delta between L and R feet)
-    const float rawFootDelta = std::clamp(safeLeftZ - safeRightZ, -18.0f, 18.0f);
+    const float stanceOnlyW = std::clamp(1.0f - (st.smoothSpeedU - 14.0f) / 20.0f, 0.0f, 1.0f);
+    const float rawFootDelta = std::clamp(safeLeftZ - safeRightZ, -18.0f, 18.0f) * stanceOnlyW;
     st.smoothFootDeltaZ += (rawFootDelta - st.smoothFootDeltaZ) * alpha;
 
     FootPlantInput fp{};

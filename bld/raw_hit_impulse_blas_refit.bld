@@ -1,0 +1,35 @@
+// raw_hit_impulse_blas_refit.bld: Superoptimized BuildLang 2.0.0 Directional Melee Hit-Impulse
+// Critically-Damped Spring-Damper (Q16.16) + DXR 1.2 Skinned Actor BLAS Refit Gate.
+
+fn clamp_q16(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn step_stagger_spring_q16(pos_q16: i64, vel_q16: i64, dt_q16: i64) -> i64 {
+    // omega = 14.5 rad/s (omega^2 ~= 210), 2*zeta*omega ~= 24 in Q16.16 fixed-point
+    let acc_q16: i64 = (0 - (210 * pos_q16) - (24 * vel_q16));
+    let v_next: i64 = vel_q16 + ((acc_q16 * dt_q16) / 65536);
+    let p_next: i64 = pos_q16 + ((v_next * dt_q16) / 65536);
+    return clamp_q16(p_next, -34078, 34078);
+}
+
+fn select_dxr_blas_mode(seeded: i64, age_frames: i64, max_delta_mm: i64) -> i64 {
+    // 0 = full seed + clone (ALLOW_UPDATE | PREFER_FAST_TRACE), 1 = PERFORM_UPDATE refit
+    if seeded == 0 { return 0; }
+    if age_frames >= 120 { return 0; }
+    if max_delta_mm > 4500 { return 0; }
+    return 1;
+}
+
+fn main() -> i32 ~ Console {
+    let p1: i64 = step_stagger_spring_q16(0, 196608, 1092);
+    let p2: i64 = step_stagger_spring_q16(p1, 140000, 1092);
+    let m_seed: i64 = select_dxr_blas_mode(0, 0, 120);
+    let m_refit: i64 = select_dxr_blas_mode(1, 24, 380);
+    let m_refresh: i64 = select_dxr_blas_mode(1, 120, 380);
+    if p1 <= 0 || p2 <= p1 || m_seed != 0 || m_refit != 1 || m_refresh != 0 { return 1; }
+    println("RAW_HIT_IMPULSE_BLAS_REFIT_PASS p1={} p2={} refitMode={}", p1, p2, m_refit);
+    return 0;
+}

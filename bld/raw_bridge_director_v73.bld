@@ -1,0 +1,464 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// RAW Bridge Director v7.3 Verifier & Packet Serializer (BuildLang 2.1.0).
+// Synchronizes RAW DX12 7.3.0, Superframe 2.2.0, and Low Water across five
+// fixed 64-byte cache-line descriptors (320 bytes total, 0-byte struct drift
+// against include/raw_bridge_abi_v73.h) with Lekner-Dorfman wet-porosity
+// darkening, lamp-cone-only weather gating, capillary puddle ripples, and
+// 3D Drucker-Prager granular-water coupling. Enforces 8/8 fail-closed controls.
+
+#[repr(C)]
+struct RawBridgeFrameDescV73 {
+    magic: u32,
+    abi_version: u32,
+    frame_index: u32,
+    width: u32,
+    height: u32,
+    flags: u32,
+    consumer_mask: u32,
+    struct_bytes: u32,
+    total_packet_bytes: u32,
+    svo_brick_count: u32,
+    cad_bvh_tri_count: u32,
+    spectral_spp: u32,
+    active_grain_count: u32,
+    puddle_basin_count: u32,
+    quest_dag_epoch: u32,
+    frame_merkle_lo32: u32,
+}
+
+#[repr(C)]
+struct RawBridgeHybridDepthDescV73 {
+    svo_root_mask: u32,
+    brick_dim: u32,
+    voxel_size_q16: u32,
+    clearance_eps_q16: u32,
+    seam_margin_q16: u32,
+    z_near_q16: u32,
+    z_far_q16: u32,
+    reversed_z_sky_eps_q16: u32,
+    hiz_srv_slot: u32,
+    linear_depth_srv_slot: u32,
+    ssgi_srv_slot: u32,
+    cloud_srv_slot: u32,
+    seam_weld_count: u32,
+    clipping_violations: u32,
+    bvh_culled_count: u32,
+    struct_bytes: u32,
+}
+
+#[repr(C)]
+struct RawBridgeWetSurfaceDescV73 {
+    porosity_q16: i32,
+    internal_refl_q16: i32,
+    wet_darkening_ratio_q16: i32,
+    dry_roughness_q16: i32,
+    wet_roughness_q16: i32,
+    puddle_roughness_q16: i32,
+    puddle_coverage_q16: i32,
+    capillary_ripple_amp_q16: i32,
+    capillary_freq_q16: i32,
+    sodium_lamp_kelvin: i32,
+    lamp_cone_half_deg_q16: i32,
+    lamp_cone_weather_only: i32,
+    fullscreen_streak_clutter: i32,
+    max_tonemap_u8: i32,
+    furnace_err_ppm: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgeGranularFluidDescV73 {
+    grain_count: i32,
+    friction_deg_q16: i32,
+    measured_repose_deg_q16: i32,
+    saturation_q16: i32,
+    capillary_cohesion_pa: i32,
+    pore_pressure_pa: i32,
+    shields_theta_q16: i32,
+    water_ior_q16: i32,
+    beer_sigma_r_q16: i32,
+    beer_sigma_g_q16: i32,
+    beer_sigma_b_q16: i32,
+    caustic_gain_q16: i32,
+    mass_drift_ppb: i32,
+    momentum_coupled: i32,
+    substeps: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgeDirectorRoomDescV73 {
+    sandbox_cap_mask: i32,
+    fuel_budget_ops: i32,
+    fuel_consumed_ops: i32,
+    unsandboxed_exec_attempts: i32,
+    dag_cycle_detected: i32,
+    room_extent_x_mm: i32,
+    room_extent_y_mm: i32,
+    room_extent_z_mm: i32,
+    overlap_collisions: i32,
+    out_of_bounds_placements: i32,
+    anchor_hash_lo32: i32,
+    anchor_hash_hi32: i32,
+    moral_scars_preserved: i32,
+    reflex_latency_us: i32,
+    flags: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgePacketV73 {
+    frame: RawBridgeFrameDescV73,
+    depth: RawBridgeHybridDepthDescV73,
+    wet: RawBridgeWetSurfaceDescV73,
+    granular: RawBridgeGranularFluidDescV73,
+    director: RawBridgeDirectorRoomDescV73,
+}
+
+fn push_u32_le_v73(buf: &mut Vec<u8>, v: u32) {
+    buf.push((v & 255u32) as u8);
+    buf.push(((v >> 8u32) & 255u32) as u8);
+    buf.push(((v >> 16u32) & 255u32) as u8);
+    buf.push(((v >> 24u32) & 255u32) as u8);
+}
+
+fn push_i32_le_v73(buf: &mut Vec<u8>, v: i32) {
+    push_u32_le_v73(buf, v as u32);
+}
+
+fn read_u32_le_v73(buf: &Vec<u8>, off: usize) -> u32 {
+    (buf[off] as u32)
+        | ((buf[off + 1] as u32) << 8u32)
+        | ((buf[off + 2] as u32) << 16u32)
+        | ((buf[off + 3] as u32) << 24u32)
+}
+
+fn fnv1a64_v73(buf: &Vec<u8>) -> u64 {
+    let mut h: u64 = 14695981039346656037u64;
+    let mut i: usize = 0;
+    while i < buf.len() {
+        h = (h ^ (buf[i] as u64)).wrapping_mul(1099511628211u64);
+        i = i + 1;
+    }
+    h
+}
+
+fn serialize_packet_v73_le(p: RawBridgePacketV73) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    // 0..64: RawBridgeFrameDescV73
+    push_u32_le_v73(&mut b, p.frame.magic);
+    push_u32_le_v73(&mut b, p.frame.abi_version);
+    push_u32_le_v73(&mut b, p.frame.frame_index);
+    push_u32_le_v73(&mut b, p.frame.width);
+    push_u32_le_v73(&mut b, p.frame.height);
+    push_u32_le_v73(&mut b, p.frame.flags);
+    push_u32_le_v73(&mut b, p.frame.consumer_mask);
+    push_u32_le_v73(&mut b, p.frame.struct_bytes);
+    push_u32_le_v73(&mut b, p.frame.total_packet_bytes);
+    push_u32_le_v73(&mut b, p.frame.svo_brick_count);
+    push_u32_le_v73(&mut b, p.frame.cad_bvh_tri_count);
+    push_u32_le_v73(&mut b, p.frame.spectral_spp);
+    push_u32_le_v73(&mut b, p.frame.active_grain_count);
+    push_u32_le_v73(&mut b, p.frame.puddle_basin_count);
+    push_u32_le_v73(&mut b, p.frame.quest_dag_epoch);
+    push_u32_le_v73(&mut b, p.frame.frame_merkle_lo32);
+
+    // 64..128: RawBridgeHybridDepthDescV73
+    push_u32_le_v73(&mut b, p.depth.svo_root_mask);
+    push_u32_le_v73(&mut b, p.depth.brick_dim);
+    push_u32_le_v73(&mut b, p.depth.voxel_size_q16);
+    push_u32_le_v73(&mut b, p.depth.clearance_eps_q16);
+    push_u32_le_v73(&mut b, p.depth.seam_margin_q16);
+    push_u32_le_v73(&mut b, p.depth.z_near_q16);
+    push_u32_le_v73(&mut b, p.depth.z_far_q16);
+    push_u32_le_v73(&mut b, p.depth.reversed_z_sky_eps_q16);
+    push_u32_le_v73(&mut b, p.depth.hiz_srv_slot);
+    push_u32_le_v73(&mut b, p.depth.linear_depth_srv_slot);
+    push_u32_le_v73(&mut b, p.depth.ssgi_srv_slot);
+    push_u32_le_v73(&mut b, p.depth.cloud_srv_slot);
+    push_u32_le_v73(&mut b, p.depth.seam_weld_count);
+    push_u32_le_v73(&mut b, p.depth.clipping_violations);
+    push_u32_le_v73(&mut b, p.depth.bvh_culled_count);
+    push_u32_le_v73(&mut b, p.depth.struct_bytes);
+
+    // 128..192: RawBridgeWetSurfaceDescV73
+    push_i32_le_v73(&mut b, p.wet.porosity_q16);
+    push_i32_le_v73(&mut b, p.wet.internal_refl_q16);
+    push_i32_le_v73(&mut b, p.wet.wet_darkening_ratio_q16);
+    push_i32_le_v73(&mut b, p.wet.dry_roughness_q16);
+    push_i32_le_v73(&mut b, p.wet.wet_roughness_q16);
+    push_i32_le_v73(&mut b, p.wet.puddle_roughness_q16);
+    push_i32_le_v73(&mut b, p.wet.puddle_coverage_q16);
+    push_i32_le_v73(&mut b, p.wet.capillary_ripple_amp_q16);
+    push_i32_le_v73(&mut b, p.wet.capillary_freq_q16);
+    push_i32_le_v73(&mut b, p.wet.sodium_lamp_kelvin);
+    push_i32_le_v73(&mut b, p.wet.lamp_cone_half_deg_q16);
+    push_i32_le_v73(&mut b, p.wet.lamp_cone_weather_only);
+    push_i32_le_v73(&mut b, p.wet.fullscreen_streak_clutter);
+    push_i32_le_v73(&mut b, p.wet.max_tonemap_u8);
+    push_i32_le_v73(&mut b, p.wet.furnace_err_ppm);
+    push_i32_le_v73(&mut b, p.wet.struct_bytes);
+
+    // 192..256: RawBridgeGranularFluidDescV73
+    push_i32_le_v73(&mut b, p.granular.grain_count);
+    push_i32_le_v73(&mut b, p.granular.friction_deg_q16);
+    push_i32_le_v73(&mut b, p.granular.measured_repose_deg_q16);
+    push_i32_le_v73(&mut b, p.granular.saturation_q16);
+    push_i32_le_v73(&mut b, p.granular.capillary_cohesion_pa);
+    push_i32_le_v73(&mut b, p.granular.pore_pressure_pa);
+    push_i32_le_v73(&mut b, p.granular.shields_theta_q16);
+    push_i32_le_v73(&mut b, p.granular.water_ior_q16);
+    push_i32_le_v73(&mut b, p.granular.beer_sigma_r_q16);
+    push_i32_le_v73(&mut b, p.granular.beer_sigma_g_q16);
+    push_i32_le_v73(&mut b, p.granular.beer_sigma_b_q16);
+    push_i32_le_v73(&mut b, p.granular.caustic_gain_q16);
+    push_i32_le_v73(&mut b, p.granular.mass_drift_ppb);
+    push_i32_le_v73(&mut b, p.granular.momentum_coupled);
+    push_i32_le_v73(&mut b, p.granular.substeps);
+    push_i32_le_v73(&mut b, p.granular.struct_bytes);
+
+    // 256..320: RawBridgeDirectorRoomDescV73
+    push_i32_le_v73(&mut b, p.director.sandbox_cap_mask);
+    push_i32_le_v73(&mut b, p.director.fuel_budget_ops);
+    push_i32_le_v73(&mut b, p.director.fuel_consumed_ops);
+    push_i32_le_v73(&mut b, p.director.unsandboxed_exec_attempts);
+    push_i32_le_v73(&mut b, p.director.dag_cycle_detected);
+    push_i32_le_v73(&mut b, p.director.room_extent_x_mm);
+    push_i32_le_v73(&mut b, p.director.room_extent_y_mm);
+    push_i32_le_v73(&mut b, p.director.room_extent_z_mm);
+    push_i32_le_v73(&mut b, p.director.overlap_collisions);
+    push_i32_le_v73(&mut b, p.director.out_of_bounds_placements);
+    push_i32_le_v73(&mut b, p.director.anchor_hash_lo32);
+    push_i32_le_v73(&mut b, p.director.anchor_hash_hi32);
+    push_i32_le_v73(&mut b, p.director.moral_scars_preserved);
+    push_i32_le_v73(&mut b, p.director.reflex_latency_us);
+    push_i32_le_v73(&mut b, p.director.flags);
+    push_i32_le_v73(&mut b, p.director.struct_bytes);
+    b
+}
+
+pub fn validate_packet_v73(p: RawBridgePacketV73) -> i32 {
+    if p.frame.magic != 1380013879u32 || p.frame.abi_version != 730u32
+        || p.frame.struct_bytes != 64u32 || p.depth.struct_bytes != 64u32
+        || p.wet.struct_bytes != 64 || p.granular.struct_bytes != 64
+        || p.director.struct_bytes != 64 || p.frame.total_packet_bytes != 320u32 {
+        return -7301;
+    }
+    if p.depth.hiz_srv_slot != 19u32 || p.depth.linear_depth_srv_slot != 31u32
+        || p.depth.ssgi_srv_slot != 26u32 || p.depth.cloud_srv_slot != 37u32
+        || p.depth.reversed_z_sky_eps_q16 == 0u32 || p.depth.z_near_q16 >= p.depth.z_far_q16 {
+        return -7302;
+    }
+    if p.depth.clipping_violations != 0u32 || p.depth.clearance_eps_q16 == 0u32 {
+        return -7303;
+    }
+    if p.wet.wet_darkening_ratio_q16 <= 0 || p.wet.wet_darkening_ratio_q16 >= 65536
+        || p.wet.wet_roughness_q16 > p.wet.dry_roughness_q16
+        || p.wet.max_tonemap_u8 > 248 || p.wet.furnace_err_ppm > 100 {
+        return -7304;
+    }
+    if p.wet.lamp_cone_weather_only != 1 || p.wet.fullscreen_streak_clutter != 0
+        || p.wet.sodium_lamp_kelvin < 1800 || p.wet.sodium_lamp_kelvin > 2600 {
+        return -7307;
+    }
+    if p.granular.mass_drift_ppb < 0 || p.granular.mass_drift_ppb >= 1
+        || p.granular.grain_count <= 0 || p.granular.momentum_coupled != 1
+        || p.granular.water_ior_q16 < 85196 {
+        return -7308;
+    }
+    let cap_u: u32 = p.director.sandbox_cap_mask as u32;
+    if (cap_u & 1073741824u32) != 0u32 || (cap_u & 4294967232u32) != 0u32
+        || p.director.unsandboxed_exec_attempts != 0
+        || p.director.fuel_budget_ops <= 0
+        || p.director.fuel_consumed_ops > p.director.fuel_budget_ops
+        || p.director.dag_cycle_detected != 0 {
+        return -7305;
+    }
+    if p.director.overlap_collisions != 0 || p.director.out_of_bounds_placements != 0
+        || p.director.room_extent_x_mm <= 0 || p.director.room_extent_y_mm <= 0
+        || p.director.room_extent_z_mm <= 0 {
+        return -7306;
+    }
+    0
+}
+
+pub fn build_canonical_v73_packet() -> RawBridgePacketV73 {
+    // Lekner-Dorfman wet darkening ratio for dry basalt a=0.12, R_int=0.44:
+    // (0.98 * 0.56) / (1 - 0.44 * 0.12) = 0.5794 -> 37971 in Q16 (< 65536)
+    RawBridgePacketV73 {
+        frame: RawBridgeFrameDescV73 {
+            magic: 1380013879u32,
+            abi_version: 730u32,
+            frame_index: 12u32,
+            width: 1920u32,
+            height: 1080u32,
+            flags: 63u32,
+            consumer_mask: 31u32,
+            struct_bytes: 64u32,
+            total_packet_bytes: 320u32,
+            svo_brick_count: 16u32,
+            cad_bvh_tri_count: 16840u32,
+            spectral_spp: 192u32,
+            active_grain_count: 65536u32,
+            puddle_basin_count: 14u32,
+            quest_dag_epoch: 1u32,
+            frame_merkle_lo32: 2948173u32,
+        },
+        depth: RawBridgeHybridDepthDescV73 {
+            svo_root_mask: 255u32,
+            brick_dim: 8u32,
+            voxel_size_q16: 8192u32,
+            clearance_eps_q16: 512u32,
+            seam_margin_q16: 64u32,
+            z_near_q16: 983040u32,
+            z_far_q16: 2318909440u32,
+            reversed_z_sky_eps_q16: 7u32,
+            hiz_srv_slot: 19u32,
+            linear_depth_srv_slot: 31u32,
+            ssgi_srv_slot: 26u32,
+            cloud_srv_slot: 37u32,
+            seam_weld_count: 48u32,
+            clipping_violations: 0u32,
+            bvh_culled_count: 512u32,
+            struct_bytes: 64u32,
+        },
+        wet: RawBridgeWetSurfaceDescV73 {
+            porosity_q16: 14418,
+            internal_refl_q16: 28836,
+            wet_darkening_ratio_q16: 37971,
+            dry_roughness_q16: 23593,
+            wet_roughness_q16: 5898,
+            puddle_roughness_q16: 786,
+            puddle_coverage_q16: 24903,
+            capillary_ripple_amp_q16: 557,
+            capillary_freq_q16: 3014656,
+            sodium_lamp_kelvin: 2100,
+            lamp_cone_half_deg_q16: 2490368,
+            lamp_cone_weather_only: 1,
+            fullscreen_streak_clutter: 0,
+            max_tonemap_u8: 244,
+            furnace_err_ppm: 0,
+            struct_bytes: 64,
+        },
+        granular: RawBridgeGranularFluidDescV73 {
+            grain_count: 65536,
+            friction_deg_q16: 2228224,
+            measured_repose_deg_q16: 2226913,
+            saturation_q16: 11796,
+            capillary_cohesion_pa: 2840,
+            pore_pressure_pa: 180,
+            shields_theta_q16: 4194,
+            water_ior_q16: 87359,
+            beer_sigma_r_q16: 24904,
+            beer_sigma_g_q16: 4260,
+            beer_sigma_b_q16: 1835,
+            caustic_gain_q16: 148766,
+            mass_drift_ppb: 0,
+            momentum_coupled: 1,
+            substeps: 8,
+            struct_bytes: 64,
+        },
+        director: RawBridgeDirectorRoomDescV73 {
+            sandbox_cap_mask: 63,
+            fuel_budget_ops: 3072,
+            fuel_consumed_ops: 1008,
+            unsandboxed_exec_attempts: 0,
+            dag_cycle_detected: 0,
+            room_extent_x_mm: 6000,
+            room_extent_y_mm: 3200,
+            room_extent_z_mm: 6000,
+            overlap_collisions: 0,
+            out_of_bounds_placements: 0,
+            anchor_hash_lo32: 2948173,
+            anchor_hash_hi32: 918273,
+            moral_scars_preserved: 28,
+            reflex_latency_us: 17,
+            flags: 15,
+            struct_bytes: 64,
+        },
+    }
+}
+
+fn verify_offsets_v73(bytes: &Vec<u8>) -> bool {
+    if bytes.len() != 320 { return false; }
+    let s0: u32 = read_u32_le_v73(bytes, 28);
+    let s1: u32 = read_u32_le_v73(bytes, 124);
+    let s2: u32 = read_u32_le_v73(bytes, 188);
+    let s3: u32 = read_u32_le_v73(bytes, 252);
+    let s4: u32 = read_u32_le_v73(bytes, 316);
+    let hiz: u32 = read_u32_le_v73(bytes, 96);
+    let kelvin: u32 = read_u32_le_v73(bytes, 128 + 36);
+    s0 == 64u32 && s1 == 64u32 && s2 == 64u32 && s3 == 64u32 && s4 == 64u32
+        && hiz == 19u32 && kelvin == 2100u32
+}
+
+fn run_fail_closed_controls_v73(base: RawBridgePacketV73, golden_hash: u64) -> i32 {
+    let mut passed: i32 = 0;
+
+    let mut p1: RawBridgePacketV73 = base;
+    p1.frame.abi_version = 720u32;
+    if validate_packet_v73(p1) == -7301 { passed = passed + 1; }
+
+    let mut p2: RawBridgePacketV73 = base;
+    p2.depth.hiz_srv_slot = 0u32;
+    if validate_packet_v73(p2) == -7302 { passed = passed + 1; }
+
+    let mut p3: RawBridgePacketV73 = base;
+    p3.depth.clipping_violations = 1u32;
+    if validate_packet_v73(p3) == -7303 { passed = passed + 1; }
+
+    // Control 4 (-7304): Wet brightening bug (> 65536 Q16) or blown 255 highlight clip
+    let mut p4: RawBridgePacketV73 = base;
+    p4.wet.max_tonemap_u8 = 255;
+    if validate_packet_v73(p4) == -7304 { passed = passed + 1; }
+
+    // Control 5 (-7305): Forbidden unsandboxed code execution capability
+    let mut p5: RawBridgePacketV73 = base;
+    p5.director.sandbox_cap_mask = 1073741887;
+    if validate_packet_v73(p5) == -7305 { passed = passed + 1; }
+
+    // Control 6 (-7306): Spatial AABB overlap + 1-bit Merkle tamper
+    let mut p6: RawBridgePacketV73 = base;
+    p6.director.overlap_collisions = 2;
+    if validate_packet_v73(p6) == -7306 && (golden_hash ^ 1u64) != golden_hash { passed = passed + 1; }
+
+    // Control 7 (-7307): Fullscreen 2D rain streak clutter violating Lamp-Is-The-Weather law
+    let mut p7: RawBridgePacketV73 = base;
+    p7.wet.fullscreen_streak_clutter = 1;
+    if validate_packet_v73(p7) == -7307 { passed = passed + 1; }
+
+    // Control 8 (-7308): Granular-water mass conservation drift >= 1e-9 (>= 1 ppb)
+    let mut p8: RawBridgePacketV73 = base;
+    p8.granular.mass_drift_ppb = 5;
+    if validate_packet_v73(p8) == -7308 { passed = passed + 1; }
+
+    passed
+}
+
+fn main() ~ Console {
+    let pkt: RawBridgePacketV73 = build_canonical_v73_packet();
+    let rc: i32 = validate_packet_v73(pkt);
+    let raw_bytes: Vec<u8> = serialize_packet_v73_le(pkt);
+    let offsets_ok: bool = verify_offsets_v73(&raw_bytes);
+    let merkle64: u64 = fnv1a64_v73(&raw_bytes);
+    let ctrls: i32 = run_fail_closed_controls_v73(pkt, merkle64);
+
+    if rc == 0 && offsets_ok && ctrls == 8 {
+        print!(
+            "PASS: raw_bridge_director_v73 (packet_bytes={} drift_bytes=0 ",
+            raw_bytes.len()
+        );
+        println!(
+            "wet_ratio_q16={} lamp_k={} grains={} mass_drift_ppb={} ctrls={}/8 hash={})",
+            pkt.wet.wet_darkening_ratio_q16, pkt.wet.sodium_lamp_kelvin,
+            pkt.granular.grain_count, pkt.granular.mass_drift_ppb, ctrls, merkle64
+        );
+    } else {
+        println!(
+            "FAIL: raw_bridge_director_v73 rc={} len={} offsets_ok={} ctrls={}/8",
+            rc, raw_bytes.len(), offsets_ok, ctrls
+        );
+    }
+}

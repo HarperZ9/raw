@@ -5,7 +5,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STR
 
 project(
     RAW
-    VERSION 7.1.0
+    VERSION 7.3.0
     DESCRIPTION "Rendering Advancement Workshop"
     LANGUAGES CXX
 )

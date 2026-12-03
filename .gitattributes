@@ -8,3 +8,10 @@
 # global rule above becomes.
 docs/art/*.svg text eol=lf
 docs/art/*.json text eol=lf
+
+# GitHub Linguist attribution: BuildLang + HLSL SM 6.6 primary.
+*.bld text eol=lf
+*.bld linguist-detectable=true
+*.bld linguist-language=BuildLang
+*.py linguist-vendored
+*.ps1 linguist-vendored

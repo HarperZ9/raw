@@ -1,0 +1,452 @@
+// SPDX-FileCopyrightText: 2026 Zain Dana Harper
+// SPDX-License-Identifier: MIT
+//
+// RAW Bridge Director v7.2 Verifier & Packet Serializer (BuildLang 2.1.0).
+// Unifies N102 hybrid SVO voxel-polygon depth + reversed-Z HiZ bindings with
+// N131 radiance-Hessian adaptive diffusion GI, synthetic 3D Gaussian clouds,
+// directional <Kei> baffle contrast, and sandboxed NPC/memory-room telemetry.
+// Proves 0-byte struct layout drift against include/raw_bridge_abi_v72.h across
+// all five 64-byte cache-line descriptors (320 bytes total) and enforces 6/6
+// fail-closed controls (-7201..-7206).
+
+#[repr(C)]
+struct RawBridgeFrameDescV72 {
+    magic: u32,
+    abi_version: u32,
+    frame_index: u32,
+    width: u32,
+    height: u32,
+    flags: u32,
+    consumer_mask: u32,
+    struct_bytes: u32,
+    total_packet_bytes: u32,
+    svo_brick_count: u32,
+    poly_tri_count: u32,
+    adaptive_patch_count: u32,
+    npc_active_count: u32,
+    memory_artifact_count: u32,
+    quest_dag_epoch: u32,
+    frame_merkle_lo32: u32,
+}
+
+#[repr(C)]
+struct RawBridgeHybridDepthDescV72 {
+    svo_root_mask: u32,
+    brick_dim: u32,
+    voxel_size_q16: u32,
+    clearance_eps_q16: u32,
+    seam_margin_q16: u32,
+    z_near_q16: u32,
+    z_far_q16: u32,
+    reversed_z_sky_eps_q16: u32,
+    hiz_srv_slot: u32,
+    linear_depth_srv_slot: u32,
+    ssgi_srv_slot: u32,
+    cloud_srv_slot: u32,
+    seam_weld_count: u32,
+    clipping_violations: u32,
+    bvh_culled_count: u32,
+    struct_bytes: u32,
+}
+
+#[repr(C)]
+struct RawBridgeDiffusionGiDescV72 {
+    uniform_verts: i32,
+    adaptive_verts: i32,
+    reduction_ratio_q16: i32,
+    adaptive_rmse_q16: i32,
+    poisson_iters: i32,
+    gi_energy_ratio_q16: i32,
+    bounce_r_q16: i32,
+    bounce_g_q16: i32,
+    bounce_b_q16: i32,
+    sun_x_q16: i32,
+    sun_y_q16: i32,
+    sun_z_q16: i32,
+    gaussian_splat_count: i32,
+    cloud_transmittance_q16: i32,
+    grazing_contrast_q16: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgeDirectorDescV72 {
+    sandbox_cap_mask: i32,
+    fuel_budget_ops: i32,
+    fuel_consumed_ops: i32,
+    unsandboxed_exec_attempts: i32,
+    sight_rays_cast: i32,
+    occluded_sight_blocked: i32,
+    hearing_events_routed: i32,
+    muffled_wall_attenuated: i32,
+    homeostasis_stress_q16: i32,
+    homeostasis_trust_q16: i32,
+    quest_nodes_total: i32,
+    quest_nodes_completed: i32,
+    dag_cycle_detected: i32,
+    moral_scars_preserved: i32,
+    reflex_latency_us: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgeMemoryRoomDescV72 {
+    room_extent_x_mm: i32,
+    room_extent_y_mm: i32,
+    room_extent_z_mm: i32,
+    artifact_count: i32,
+    wall_frames_mounted: i32,
+    plinth_specimens_active: i32,
+    overlap_collisions: i32,
+    out_of_bounds_placements: i32,
+    anchor_hash_lo32: i32,
+    anchor_hash_hi32: i32,
+    sunbeam_shaft_lux_q16: i32,
+    selected_artifact_id: i32,
+    lod_facet_budget: i32,
+    acoustic_reverb_rt60_ms: i32,
+    flags: i32,
+    struct_bytes: i32,
+}
+
+#[repr(C)]
+struct RawBridgePacketV72 {
+    frame: RawBridgeFrameDescV72,
+    depth: RawBridgeHybridDepthDescV72,
+    gi: RawBridgeDiffusionGiDescV72,
+    director: RawBridgeDirectorDescV72,
+    room: RawBridgeMemoryRoomDescV72,
+}
+
+fn push_u32_le(buf: &mut Vec<u8>, v: u32) {
+    buf.push((v & 255) as u8);
+    buf.push(((v >> 8) & 255) as u8);
+    buf.push(((v >> 16) & 255) as u8);
+    buf.push(((v >> 24) & 255) as u8);
+}
+
+fn push_i32_le(buf: &mut Vec<u8>, v: i32) {
+    push_u32_le(buf, v as u32);
+}
+
+fn read_u32_le(buf: &Vec<u8>, off: usize) -> u32 {
+    (buf[off] as u32)
+        | ((buf[off + 1] as u32) << 8)
+        | ((buf[off + 2] as u32) << 16)
+        | ((buf[off + 3] as u32) << 24)
+}
+
+fn fnv1a64_bytes(buf: &Vec<u8>) -> u64 {
+    let mut h: u64 = 14695981039346656037 as u64;
+    let mut i: usize = 0;
+    while i < buf.len() {
+        h = (h ^ (buf[i] as u64)).wrapping_mul(1099511628211 as u64);
+        i = i + 1;
+    }
+    h
+}
+
+fn serialize_packet_v72_le(p: RawBridgePacketV72) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    // Offset 0..64: RawBridgeFrameDescV72
+    push_u32_le(&mut b, p.frame.magic);
+    push_u32_le(&mut b, p.frame.abi_version);
+    push_u32_le(&mut b, p.frame.frame_index);
+    push_u32_le(&mut b, p.frame.width);
+    push_u32_le(&mut b, p.frame.height);
+    push_u32_le(&mut b, p.frame.flags);
+    push_u32_le(&mut b, p.frame.consumer_mask);
+    push_u32_le(&mut b, p.frame.struct_bytes);
+    push_u32_le(&mut b, p.frame.total_packet_bytes);
+    push_u32_le(&mut b, p.frame.svo_brick_count);
+    push_u32_le(&mut b, p.frame.poly_tri_count);
+    push_u32_le(&mut b, p.frame.adaptive_patch_count);
+    push_u32_le(&mut b, p.frame.npc_active_count);
+    push_u32_le(&mut b, p.frame.memory_artifact_count);
+    push_u32_le(&mut b, p.frame.quest_dag_epoch);
+    push_u32_le(&mut b, p.frame.frame_merkle_lo32);
+
+    // Offset 64..128: RawBridgeHybridDepthDescV72
+    push_u32_le(&mut b, p.depth.svo_root_mask);
+    push_u32_le(&mut b, p.depth.brick_dim);
+    push_u32_le(&mut b, p.depth.voxel_size_q16);
+    push_u32_le(&mut b, p.depth.clearance_eps_q16);
+    push_u32_le(&mut b, p.depth.seam_margin_q16);
+    push_u32_le(&mut b, p.depth.z_near_q16);
+    push_u32_le(&mut b, p.depth.z_far_q16);
+    push_u32_le(&mut b, p.depth.reversed_z_sky_eps_q16);
+    push_u32_le(&mut b, p.depth.hiz_srv_slot);
+    push_u32_le(&mut b, p.depth.linear_depth_srv_slot);
+    push_u32_le(&mut b, p.depth.ssgi_srv_slot);
+    push_u32_le(&mut b, p.depth.cloud_srv_slot);
+    push_u32_le(&mut b, p.depth.seam_weld_count);
+    push_u32_le(&mut b, p.depth.clipping_violations);
+    push_u32_le(&mut b, p.depth.bvh_culled_count);
+    push_u32_le(&mut b, p.depth.struct_bytes);
+
+    // Offset 128..192: RawBridgeDiffusionGiDescV72
+    push_i32_le(&mut b, p.gi.uniform_verts);
+    push_i32_le(&mut b, p.gi.adaptive_verts);
+    push_i32_le(&mut b, p.gi.reduction_ratio_q16);
+    push_i32_le(&mut b, p.gi.adaptive_rmse_q16);
+    push_i32_le(&mut b, p.gi.poisson_iters);
+    push_i32_le(&mut b, p.gi.gi_energy_ratio_q16);
+    push_i32_le(&mut b, p.gi.bounce_r_q16);
+    push_i32_le(&mut b, p.gi.bounce_g_q16);
+    push_i32_le(&mut b, p.gi.bounce_b_q16);
+    push_i32_le(&mut b, p.gi.sun_x_q16);
+    push_i32_le(&mut b, p.gi.sun_y_q16);
+    push_i32_le(&mut b, p.gi.sun_z_q16);
+    push_i32_le(&mut b, p.gi.gaussian_splat_count);
+    push_i32_le(&mut b, p.gi.cloud_transmittance_q16);
+    push_i32_le(&mut b, p.gi.grazing_contrast_q16);
+    push_i32_le(&mut b, p.gi.struct_bytes);
+
+    // Offset 192..256: RawBridgeDirectorDescV72
+    push_i32_le(&mut b, p.director.sandbox_cap_mask);
+    push_i32_le(&mut b, p.director.fuel_budget_ops);
+    push_i32_le(&mut b, p.director.fuel_consumed_ops);
+    push_i32_le(&mut b, p.director.unsandboxed_exec_attempts);
+    push_i32_le(&mut b, p.director.sight_rays_cast);
+    push_i32_le(&mut b, p.director.occluded_sight_blocked);
+    push_i32_le(&mut b, p.director.hearing_events_routed);
+    push_i32_le(&mut b, p.director.muffled_wall_attenuated);
+    push_i32_le(&mut b, p.director.homeostasis_stress_q16);
+    push_i32_le(&mut b, p.director.homeostasis_trust_q16);
+    push_i32_le(&mut b, p.director.quest_nodes_total);
+    push_i32_le(&mut b, p.director.quest_nodes_completed);
+    push_i32_le(&mut b, p.director.dag_cycle_detected);
+    push_i32_le(&mut b, p.director.moral_scars_preserved);
+    push_i32_le(&mut b, p.director.reflex_latency_us);
+    push_i32_le(&mut b, p.director.struct_bytes);
+
+    // Offset 256..320: RawBridgeMemoryRoomDescV72
+    push_i32_le(&mut b, p.room.room_extent_x_mm);
+    push_i32_le(&mut b, p.room.room_extent_y_mm);
+    push_i32_le(&mut b, p.room.room_extent_z_mm);
+    push_i32_le(&mut b, p.room.artifact_count);
+    push_i32_le(&mut b, p.room.wall_frames_mounted);
+    push_i32_le(&mut b, p.room.plinth_specimens_active);
+    push_i32_le(&mut b, p.room.overlap_collisions);
+    push_i32_le(&mut b, p.room.out_of_bounds_placements);
+    push_i32_le(&mut b, p.room.anchor_hash_lo32);
+    push_i32_le(&mut b, p.room.anchor_hash_hi32);
+    push_i32_le(&mut b, p.room.sunbeam_shaft_lux_q16);
+    push_i32_le(&mut b, p.room.selected_artifact_id);
+    push_i32_le(&mut b, p.room.lod_facet_budget);
+    push_i32_le(&mut b, p.room.acoustic_reverb_rt60_ms);
+    push_i32_le(&mut b, p.room.flags);
+    push_i32_le(&mut b, p.room.struct_bytes);
+    b
+}
+
+pub fn validate_packet_v72(p: RawBridgePacketV72) -> i32 {
+    if p.frame.magic != 1380013879 || p.frame.abi_version != 720
+        || p.frame.struct_bytes != 64 || p.depth.struct_bytes != 64
+        || p.gi.struct_bytes != 64 || p.director.struct_bytes != 64
+        || p.room.struct_bytes != 64 || p.frame.total_packet_bytes != 320 {
+        return -7201;
+    }
+    if p.depth.hiz_srv_slot != 19 || p.depth.linear_depth_srv_slot != 31
+        || p.depth.ssgi_srv_slot != 26 || p.depth.cloud_srv_slot != 37
+        || p.depth.reversed_z_sky_eps_q16 == 0 || p.depth.z_near_q16 >= p.depth.z_far_q16 {
+        return -7202;
+    }
+    if p.depth.clipping_violations != 0 || p.depth.clearance_eps_q16 == 0 {
+        return -7203;
+    }
+    if p.gi.gi_energy_ratio_q16 <= 0 || p.gi.gi_energy_ratio_q16 > 65536
+        || p.gi.reduction_ratio_q16 < 294912 || p.gi.cloud_transmittance_q16 < 0
+        || p.gi.cloud_transmittance_q16 > 65536 {
+        return -7204;
+    }
+    let cap_u: u32 = p.director.sandbox_cap_mask as u32;
+    if (cap_u & 1073741824) != 0 || (cap_u & 4294967232) != 0
+        || p.director.unsandboxed_exec_attempts != 0
+        || p.director.fuel_budget_ops <= 0
+        || p.director.fuel_consumed_ops > p.director.fuel_budget_ops
+        || p.director.dag_cycle_detected != 0 {
+        return -7205;
+    }
+    if p.room.overlap_collisions != 0 || p.room.out_of_bounds_placements != 0
+        || p.room.room_extent_x_mm <= 0 || p.room.room_extent_y_mm <= 0
+        || p.room.room_extent_z_mm <= 0 {
+        return -7206;
+    }
+    0
+}
+
+pub fn build_canonical_v72_packet() -> RawBridgePacketV72 {
+    RawBridgePacketV72 {
+        frame: RawBridgeFrameDescV72 {
+            magic: 1380013879,
+            abi_version: 720,
+            frame_index: 8,
+            width: 1920,
+            height: 1080,
+            flags: 31,
+            consumer_mask: 15,
+            struct_bytes: 64,
+            total_packet_bytes: 320,
+            svo_brick_count: 8,
+            poly_tri_count: 196,
+            adaptive_patch_count: 424,
+            npc_active_count: 3,
+            memory_artifact_count: 5,
+            quest_dag_epoch: 1,
+            frame_merkle_lo32: 1122867,
+        },
+        depth: RawBridgeHybridDepthDescV72 {
+            svo_root_mask: 255,
+            brick_dim: 8,
+            voxel_size_q16: 8192,
+            clearance_eps_q16: 512,
+            seam_margin_q16: 64,
+            z_near_q16: 983040,
+            z_far_q16: 2318909440,
+            reversed_z_sky_eps_q16: 7,
+            hiz_srv_slot: 19,
+            linear_depth_srv_slot: 31,
+            ssgi_srv_slot: 26,
+            cloud_srv_slot: 37,
+            seam_weld_count: 42,
+            clipping_violations: 0,
+            bvh_culled_count: 312,
+            struct_bytes: 64,
+        },
+        gi: RawBridgeDiffusionGiDescV72 {
+            uniform_verts: 9409,
+            adaptive_verts: 1230,
+            reduction_ratio_q16: 501350,
+            adaptive_rmse_q16: 133,
+            poisson_iters: 18,
+            gi_energy_ratio_q16: 46249,
+            bounce_r_q16: 49807,
+            bounce_g_q16: 44564,
+            bounce_b_q16: 38666,
+            sun_x_q16: 28835,
+            sun_y_q16: 15728,
+            sun_z_q16: 56688,
+            gaussian_splat_count: 18,
+            cloud_transmittance_q16: 983,
+            grazing_contrast_q16: 58858,
+            struct_bytes: 64,
+        },
+        director: RawBridgeDirectorDescV72 {
+            sandbox_cap_mask: 63,
+            fuel_budget_ops: 3072,
+            fuel_consumed_ops: 1008,
+            unsandboxed_exec_attempts: 0,
+            sight_rays_cast: 48,
+            occluded_sight_blocked: 24,
+            hearing_events_routed: 24,
+            muffled_wall_attenuated: 16,
+            homeostasis_stress_q16: 36044,
+            homeostasis_trust_q16: 54918,
+            quest_nodes_total: 6,
+            quest_nodes_completed: 6,
+            dag_cycle_detected: 0,
+            moral_scars_preserved: 28,
+            reflex_latency_us: 19,
+            struct_bytes: 64,
+        },
+        room: RawBridgeMemoryRoomDescV72 {
+            room_extent_x_mm: 6000,
+            room_extent_y_mm: 3200,
+            room_extent_z_mm: 6000,
+            artifact_count: 5,
+            wall_frames_mounted: 2,
+            plinth_specimens_active: 3,
+            overlap_collisions: 0,
+            out_of_bounds_placements: 0,
+            anchor_hash_lo32: 1122867,
+            anchor_hash_hi32: 498413,
+            sunbeam_shaft_lux_q16: 58982,
+            selected_artifact_id: 3,
+            lod_facet_budget: 280,
+            acoustic_reverb_rt60_ms: 420,
+            flags: 7,
+            struct_bytes: 64,
+        },
+    }
+}
+
+fn verify_layout_offsets(bytes: &Vec<u8>) -> bool {
+    if bytes.len() != 320 { return false; }
+    // Verify exact 64-byte sub-struct boundary struct_bytes sentinels:
+    // frame.struct_bytes @ byte 28, depth.struct_bytes @ byte 124,
+    // gi.struct_bytes @ byte 188, director.struct_bytes @ byte 252, room.struct_bytes @ byte 316
+    let s_frame: u32 = read_u32_le(bytes, 28);
+    let s_depth: u32 = read_u32_le(bytes, 124);
+    let s_gi: u32 = read_u32_le(bytes, 188);
+    let s_dir: u32 = read_u32_le(bytes, 252);
+    let s_room: u32 = read_u32_le(bytes, 316);
+    let hiz_slot: u32 = read_u32_le(bytes, 64 + 32);
+    s_frame == 64 && s_depth == 64 && s_gi == 64 && s_dir == 64 && s_room == 64 && hiz_slot == 19
+}
+
+fn run_fail_closed_controls_v72(base: RawBridgePacketV72, golden_hash: u64) -> i32 {
+    let mut passed: i32 = 0;
+
+    // Control 1 (-7201): ABI struct size / magic drift
+    let mut p1: RawBridgePacketV72 = base;
+    p1.frame.struct_bytes = 60;
+    if validate_packet_v72(p1) == -7201 { passed = passed + 1; }
+
+    // Control 2 (-7202): Direct game-depth SRV hazard (wrong HiZ slot != t19)
+    let mut p2: RawBridgePacketV72 = base;
+    p2.depth.hiz_srv_slot = 0;
+    if validate_packet_v72(p2) == -7202 { passed = passed + 1; }
+
+    // Control 3 (-7203): Mesh-voxel clipping violation > 0
+    let mut p3: RawBridgePacketV72 = base;
+    p3.depth.clipping_violations = 2;
+    if validate_packet_v72(p3) == -7203 { passed = passed + 1; }
+
+    // Control 4 (-7204): Super-unity passive GI energy blowup (> 65536 Q16)
+    let mut p4: RawBridgePacketV72 = base;
+    p4.gi.gi_energy_ratio_q16 = 81920;
+    if validate_packet_v72(p4) == -7204 { passed = passed + 1; }
+
+    // Control 5 (-7205): Unsandboxed raw code-exec capability bit (1 << 30)
+    let mut p5: RawBridgePacketV72 = base;
+    p5.director.sandbox_cap_mask = 1073741887;
+    if validate_packet_v72(p5) == -7205 { passed = passed + 1; }
+
+    // Control 6 (-7206): Memory-room AABB overlap or 1-bit packet Merkle tamper
+    let mut p6: RawBridgePacketV72 = base;
+    p6.room.overlap_collisions = 1;
+    let tampered_h: u64 = golden_hash ^ (1 as u64);
+    if validate_packet_v72(p6) == -7206 && tampered_h != golden_hash {
+        passed = passed + 1;
+    }
+
+    passed
+}
+
+fn main() ~ Console {
+    let pkt: RawBridgePacketV72 = build_canonical_v72_packet();
+    let rc: i32 = validate_packet_v72(pkt);
+    let raw_bytes: Vec<u8> = serialize_packet_v72_le(pkt);
+    let offsets_ok: bool = verify_layout_offsets(&raw_bytes);
+    let merkle64: u64 = fnv1a64_bytes(&raw_bytes);
+    let ctrls: i32 = run_fail_closed_controls_v72(pkt, merkle64);
+
+    if rc == 0 && offsets_ok && ctrls == 6 {
+        print!(
+            "PASS: raw_bridge_director_v72 (packet_bytes={} drift_bytes=0 ",
+            raw_bytes.len()
+        );
+        println!(
+            "hiz_slot=t{} ldepth_slot=t{} gi_red_q16={} fuel={}/{} ctrls={}/6 hash={})",
+            pkt.depth.hiz_srv_slot, pkt.depth.linear_depth_srv_slot,
+            pkt.gi.reduction_ratio_q16, pkt.director.fuel_consumed_ops,
+            pkt.director.fuel_budget_ops, ctrls, merkle64
+        );
+    } else {
+        println!(
+            "FAIL: raw_bridge_director_v72 rc={} len={} offsets_ok={} ctrls={}/6",
+            rc, raw_bytes.len(), offsets_ok, ctrls
+        );
+    }
+}

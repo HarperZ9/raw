@@ -1,8 +1,8 @@
 {
     "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
     "name": "playground",
-    "version-semver": "3.0.0",
-    "description": "Playground — Rendering platform for Creation Engine",
+    "version-semver": "7.3.0",
+    "description": "Playground: Rendering platform for Creation Engine",
     "license": "MIT",
     "dependencies": [
         "commonlibsse-ng",

@@ -9,7 +9,7 @@
 
 #include "ProxyAPI.h"
 #include "rt_callgraph.h"
-#include "rt_havok_step.h"
+#include "rt_combat_ai.h"
 #include "rt_image.h"
 
 namespace raw::rt {

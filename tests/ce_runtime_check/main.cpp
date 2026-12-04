@@ -38,7 +38,6 @@
 #include "../../src/engine_rt/rt_skeleton_ik.h"
 #include "../../src/engine_rt/rt_combat_ai.h"
 #include "../../src/engine_rt/rt_emitters.h"
-#include "../../src/engine_rt/rt_havok_step.h"
 #include "../../src/engine_rt/rt_world_sim.h"
 #include "../../src/worldgen/RawWorldGenTests.h"
 #include "../../src/worldgen/RawFloraEngine.h"

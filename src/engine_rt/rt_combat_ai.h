@@ -36,6 +36,14 @@ struct TacticalOrder {
     bool         attackToken = false;
 };
 
+enum class InjuryZone : uint8_t {
+    None  = 0,
+    Head  = 1,
+    Torso = 2,
+    Arm   = 3,
+    Leg   = 4,
+};
+
 struct CombatActorState {
     float poiseCurrent     = 100.0f;
     float poiseMax         = 100.0f;
@@ -48,24 +56,33 @@ struct CombatActorState {
     float staggerSec       = 0.0f;
     float hitStopSec       = 0.0f;
     bool  blockHeld        = false;
+    float headTrauma01     = 0.0f;
+    float armInjury01      = 0.0f;
+    float legInjury01      = 0.0f;
+    float riposteWindowSec = 0.0f;
 };
 
 struct IncomingHit {
-    float hpDamage      = 0.0f;
-    float poiseDamage   = 0.0f;
-    bool  isHeavy       = false;
-    bool  isUnblockable = false;
+    float      hpDamage      = 0.0f;
+    float      poiseDamage   = 0.0f;
+    bool       isHeavy       = false;
+    bool       isUnblockable = false;
+    InjuryZone hitZone       = InjuryZone::Torso;
+    float      weaponMassKg  = 1.45f;
 };
 
 struct HitResolution {
-    bool  perfectParry    = false;
-    bool  dodgedIFrame    = false;
-    bool  blocked         = false;
-    bool  defenderStagger = false;
-    bool  attackerStagger = false;
-    float appliedHpDamage = 0.0f;
-    float appliedStamina  = 0.0f;
-    float hitStopMs       = 0.0f;
+    bool       perfectParry      = false;
+    bool       dodgedIFrame      = false;
+    bool       blocked           = false;
+    bool       defenderStagger   = false;
+    bool       attackerStagger   = false;
+    float      appliedHpDamage   = 0.0f;
+    float      appliedStamina    = 0.0f;
+    float      hitStopMs         = 0.0f;
+    float      riposteMultiplier = 1.0f;
+    InjuryZone inflictedInjury   = InjuryZone::None;
+    float      injurySeverity    = 0.0f;
 };
 
 enum class WorldNpcDirective : uint8_t {

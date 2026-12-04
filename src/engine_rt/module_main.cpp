@@ -335,41 +335,41 @@ extern "C" __declspec(dllexport) void RAW_ModuleStart(SB::Proxy::ProxyInterface*
                 Log("%s", raw::rt::ResizeShadowAtlas(g_img, g_refs, uint32_t(atlas)).c_str());
             // Pre-TES::Init Engine-Level Full-Detail Mesh, 3D Skinned Trees, Zero-Pop-In LOD & Dense Flora Overhaul:
             // Directly mutates Skyrim SE's live Setting singletons before TES::Init (never hot-mutated mid-session).
-            raw::rt::SetSetting(g_img, g_refs, "fSplitDistanceMult:TerrainManager", "1.50");
-            raw::rt::SetSetting(g_img, g_refs, "fBlockLevel0Distance:TerrainManager", "64000.0");
-            raw::rt::SetSetting(g_img, g_refs, "fBlockLevel1Distance:TerrainManager", "128000.0");
-            raw::rt::SetSetting(g_img, g_refs, "fBlockMaximumDistance:TerrainManager", "260000.0");
-            raw::rt::SetSetting(g_img, g_refs, "fTreeLoadDistance:TerrainManager", "120000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fSplitDistanceMult:TerrainManager", "1.75");
+            raw::rt::SetSetting(g_img, g_refs, "fBlockLevel0Distance:TerrainManager", "75000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fBlockLevel1Distance:TerrainManager", "150000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fBlockMaximumDistance:TerrainManager", "320000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fTreeLoadDistance:TerrainManager", "160000.0");
             raw::rt::SetSetting(g_img, g_refs, "bKeepLowDetailTerrain:TerrainManager", "1");
-            raw::rt::SetSetting(g_img, g_refs, "fSkyCellRefFadeDistance", "180000.0");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultSkyCell:LOD", "1.5");
+            raw::rt::SetSetting(g_img, g_refs, "fSkyCellRefFadeDistance", "220000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultSkyCell:LOD", "1.8");
             raw::rt::SetSetting(g_img, g_refs, "bForceFullDetail:Trees", "0");
-            raw::rt::SetSetting(g_img, g_refs, "fTreesMidLODSwitchDist:Display", "5600.0");
-            raw::rt::SetSetting(g_img, g_refs, "fShadowDistance:Display", "8000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fTreesMidLODSwitchDist:Display", "16000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fShadowDistance:Display", "10000.0");
             // Keep Skyrim's motion-vector render target enabled (bUseTAA=1) so RAWLSS, RtSkyFilter, RtReflFilter,
             // ReSTIR DI, and Streamline receive true per-pixel object/actor/camera motion vectors.
             raw::rt::SetSetting(g_img, g_refs, "bUseTAA:Display", "1");
-            raw::rt::SetSetting(g_img, g_refs, "fMeshLODLevel1FadeDist:Display", "6144.0");
-            raw::rt::SetSetting(g_img, g_refs, "fMeshLODLevel2FadeDist:Display", "4096.0");
+            raw::rt::SetSetting(g_img, g_refs, "fMeshLODLevel1FadeDist:Display", "12288.0");
+            raw::rt::SetSetting(g_img, g_refs, "fMeshLODLevel2FadeDist:Display", "20480.0");
             raw::rt::SetSetting(g_img, g_refs, "bRenderSkinnedTrees:Trees", "1");
-            raw::rt::SetSetting(g_img, g_refs, "uiMaxSkinnedTreesToRender:Trees", "128");
+            raw::rt::SetSetting(g_img, g_refs, "uiMaxSkinnedTreesToRender:Trees", "256");
             raw::rt::SetSetting(g_img, g_refs, "bTreesReceiveShadows:Display", "1");
             raw::rt::SetSetting(g_img, g_refs, "bDrawLandShadows:Display", "1");
             raw::rt::SetSetting(g_img, g_refs, "bActorSelfShadowing:Display", "1");
             raw::rt::SetSetting(g_img, g_refs, "bLandSpecular:Landscape", "1");
-            raw::rt::SetSetting(g_img, g_refs, "uLargeRefLODGridSize:General", "7");
-            raw::rt::SetSetting(g_img, g_refs, "fDistanceMultiplier:LOD", "1.25");
-            raw::rt::SetSetting(g_img, g_refs, "fLODBoundRadiusMult:LOD", "1.20");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultObjects:LOD", "15.0");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultItems:LOD", "12.0");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultActors:LOD", "18.0");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultComplex:LOD", "1.5");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultCity:LOD", "1.5");
-            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultInterior:LOD", "2.0");
-            raw::rt::SetSetting(g_img, g_refs, "iMinGrassSize:Grass", "36");
+            raw::rt::SetSetting(g_img, g_refs, "uLargeRefLODGridSize:General", "9");
+            raw::rt::SetSetting(g_img, g_refs, "fDistanceMultiplier:LOD", "1.45");
+            raw::rt::SetSetting(g_img, g_refs, "fLODBoundRadiusMult:LOD", "1.30");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultObjects:LOD", "18.0");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultItems:LOD", "15.0");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutMultActors:LOD", "20.0");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultComplex:LOD", "1.75");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultCity:LOD", "1.75");
+            raw::rt::SetSetting(g_img, g_refs, "fLODFadeOutObjectMultInterior:LOD", "2.25");
+            raw::rt::SetSetting(g_img, g_refs, "iMinGrassSize:Grass", "32");
             raw::rt::SetSetting(g_img, g_refs, "iMaxGrassTypesPerTexure:Grass", "15");
-            raw::rt::SetSetting(g_img, g_refs, "fGrassStartFadeDistance:Grass", "8000.0");
-            raw::rt::SetSetting(g_img, g_refs, "fGrassMaxStartFadeDistance:Grass", "10000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fGrassStartFadeDistance:Grass", "12000.0");
+            raw::rt::SetSetting(g_img, g_refs, "fGrassMaxStartFadeDistance:Grass", "16000.0");
         }
     }
     if (IniInt("CoreFixes", 1)) Log("%s", raw::rt::CoreFixesApplyEngine(g_img, g_refs).c_str());

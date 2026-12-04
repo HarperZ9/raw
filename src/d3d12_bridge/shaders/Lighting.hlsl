@@ -863,16 +863,14 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float natSnow = permSnowGround;
         const float snowAmt = max(wet.snow, natSnow);
         const float mudAmt = (base == 4u && weather.w > 0.08f) ? max(wet.wet, wet.puddle) * (1.0f - snowAmt) : 0.0f;
-        // Sculpt a puffy rounded snow lip normal + glacial blue subsurface rim wherever snow blankets bare rock/logs!
-        if ((base == 1u || base == 4u) && snowAmt > 0.16f && snowAmt < 0.88f && z < 1600.0f) {
-            const float sDx = ddx(snowAmt), sDy = ddy(snowAmt);
-            const float rimBand = smoothstep(0.18f, 0.45f, snowAmt) * (1.0f - smoothstep(0.55f, 0.86f, snowAmt)) * smoothstep(1600.0f, 180.0f, z);
+        // Sculpt a smooth organic world-space snow drift edge (replaces screen-space ddx(snowAmt) polygon-seam cutout):
+        if ((base == 1u || base == 4u) && snowAmt > 0.14f && snowAmt < 0.90f && z < 1600.0f) {
+            const float rimBand = smoothstep(0.14f, 0.44f, snowAmt) * (1.0f - smoothstep(0.56f, 0.90f, snowAmt)) * smoothstep(1600.0f, 180.0f, z);
             if (rimBand > 0.04f) {
-                const float3 dpxS = ddx(p), dpyS = ddy(p);
-                const float3 lipGrad = normalize(dpxS * sDx + dpyS * sDy + float3(0.0f, 0.0f, 1.0e-4f));
-                s.n = normalize(lerp(s.n, normalize(s.n - lipGrad * 0.42f + float3(0.0f, 0.0f, 0.24f)), rimBand * 0.55f));
-                // Cool ice-blue subsurface glow right inside the thick snow overhang edge (alexandre196 snow sphere!):
-                albedo = lerp(albedo, lerp(albedo, float3(0.48f, 0.68f, 0.90f), 0.36f), rimBand * 0.62f);
+                const float4 driftG = rawNoise3Grad((p + camPosW.xyz) * 0.065f + float3(5.3f, 2.7f, 1.1f));
+                const float3 tangDrift = driftG.yzw - s.n * dot(driftG.yzw, s.n);
+                s.n = normalize(lerp(s.n, normalize(s.n + tangDrift * 0.22f + float3(0.0f, 0.0f, 0.14f)), rimBand * 0.40f));
+                albedo = lerp(albedo, lerp(albedo, float3(0.70f, 0.80f, 0.92f), 0.18f), rimBand * 0.42f);
             }
         }
         if (snowAmt > 0.18f && z < 3200.0f && s.n.z > 0.45f) {
@@ -1359,8 +1357,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float minRG = min(albedo.r, albedo.g);
             const float extGlacier = (sunColour.w > 0.5f && (wet.snow > 0.22f || weather.z > 0.15f))
                 ? saturate((albedo.b - albedo.r * 1.18f) * 5.2f) * smoothstep(0.34f, 0.58f, minRG) : 0.0f;
-            const float intIceCave = (sunColour.w < 0.5f && base == 2u && abs(s.n.z) < 0.72f && albedo.g > albedo.r * 1.12f)
-                ? saturate((albedo.b - albedo.r * 1.38f) * 5.2f) * smoothstep(0.42f, 0.68f, minRG) : 0.0f;
+            const float intIceCave = (sunColour.w < 0.5f && base == 2u && abs(s.n.z) < 0.72f && albedo.b > 0.36f && albedo.g > albedo.r * 1.18f)
+                ? saturate((albedo.b - albedo.r * 1.48f) * 5.2f) * smoothstep(0.42f, 0.68f, minRG) : 0.0f;
             iceMask = max(extGlacier, intIceCave) * (1.0f - wet.snow * 0.78f) * saturate(1.0f - z / 12000.0f);
         }
         // Uniform-flow 3D relief decal pass (quad-safe ddx/ddy for meniscus rims, frost veins, scorch fissures & impact cracks):
@@ -1426,6 +1424,30 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             s.f0 = lerp(s.f0, 0.018f, iceMask * 0.88f);
             s.mask = max(s.mask, iceMask * 0.76f);
             lobe = true;
+        }
+    }
+    // v7.8.0 Systematic Neural BC7 8x8 Texture Upscaling & Micro-Normal Relief Synthesis (up to 37m / 2600u):
+    // Quad-safe luminance gradient computed in uniform control flow before per-material branch.
+    {
+        const float albLumBc7 = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
+        const float2 albGradBc7 = float2(ddx(albLumBc7), ddy(albLumBc7));
+        if (!match && !skin && !isHair && !isEye && !isBotanicalCard && z < 2600.0f && iceMask < 0.15f) {
+            uint bc7Class14 = 6u;
+            if (isActorCloth) {
+                bc7Class14 = 11u;
+            } else if (base == 2u) {
+                bc7Class14 = 13u;
+            } else if (base == 5u) {
+                bc7Class14 = 5u;
+            } else if (base == 4u) {
+                bc7Class14 = 3u;
+            } else if (base == 6u) {
+                bc7Class14 = 6u;
+            } else if (base == 1u) {
+                bc7Class14 = (albedo.r > albedo.b * 1.30f && albedo.g > albedo.b * 1.10f) ? 12u : 6u;
+            }
+            const float albLapBc7 = clamp(length(albGradBc7) * 0.5f, 0.0f, 1.0f);
+            rawApplyNeuralBc7Detail8x8(albedo, s.n, s.alpha, p + camPosW.xyz, z, bc7Class14, albGradBc7, albLapBc7);
         }
     }
     // Tokuyoshi-Kaplanyan geometric specular anti-aliasing: filters sub-pixel normal variance to kill GGX sparkle in motion.
@@ -1523,12 +1545,17 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const bool isEnbMetalEarly = (!match && base == 2u && iceMask < 0.08f && (envReflEarly.g > envReflEarly.r * 1.22f && envReflEarly.g > envReflEarly.b * 1.05f));
     const float base1Metal = (!match && base == 1u && !isActorCloth && !isBotanicalCard && iceMask < 0.08f && wet.wet < 0.20f && wet.puddle < 0.10f && wet.snow < 0.15f)
         ? smoothstep(0.58f, 0.88f, saturate(s.mask * resScale.w)) * smoothstep(0.45f, 0.22f, s.alpha) * 0.72f : 0.0f;
+    const float albLumMetal = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
+    const bool isOrganicDielectricEnv = (!isTruePbr && !isEnbMetalEarly && base == 2u && sunColour.w < 0.5f
+        && albLumMetal > 0.30f && albedo.r >= albedo.b * 1.02f && (albedo.r - albedo.b) < 0.28f);
+    const float base2MetalGuess = isOrganicDielectricEnv
+        ? min(saturate((max(saturate(s.mask * resScale.w), envLumEarly * 1.25f) - 0.32f) * 1.2f), 0.15f)
+        : saturate((max(saturate(s.mask * resScale.w), envLumEarly * 1.35f) - 0.22f) * 1.95f);
     const float rawMetallicEarly = isTruePbr ? saturate(rmaosPbr.g)
                                  : (isEnbMetalEarly ? saturate(envReflEarly.g)
-                                 : ((!match && base == 2u) ? saturate((max(saturate(s.mask * resScale.w), envLumEarly * 1.35f) - 0.22f) * 1.95f) : base1Metal));
+                                 : ((!match && base == 2u) ? base2MetalGuess : base1Metal));
     const float earlyMetallic = rawMetallicEarly * (1.0f - iceMask);
     const bool isGoldBronzeAlloy = (albedo.r > albedo.b * 1.35f && albedo.g > albedo.b * 1.12f);
-    const float albLumMetal = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
     const float3 metalF0 = isGoldBronzeAlloy
         ? lerp(float3(0.84f, 0.62f, 0.28f), float3(1.00f, 0.78f, 0.34f), saturate(albLumMetal * 2.2f))
         : (albLumMetal > 0.38f ? float3(0.92f, 0.91f, 0.89f)
@@ -1753,11 +1780,12 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             // Soft peak clamp (1.45) prevents close-range torches from blowing out walls, players & roads into neon yellow!
             if (!match && lightColS[li].r > lightColS[li].b * 1.25f) {
                 const bool isIntLight = (sunColour.w < 0.5f);
-                const float3 fireBoost = skin ? float3(1.00f, 0.90f, 0.80f)
-                                              : (isIntLight ? float3(1.16f, 0.86f, 0.56f) : float3(1.12f, 0.84f, 0.54f));
+                const float3 fireBoost = skin ? float3(1.04f, 0.92f, 0.82f)
+                                              : (isIntLight ? float3(1.22f, 0.88f, 0.56f) : float3(1.16f, 0.85f, 0.54f));
                 c *= fireBoost;
             } else if (!match && sunColour.w < 0.5f) {
-                c *= 1.08f;
+                const bool isWindowPortal = (lightColS[li].b >= lightColS[li].r * 0.88f);
+                c *= isWindowPortal ? float3(1.36f, 1.34f, 1.30f) : float3(1.12f, 1.12f, 1.12f);
             }
             if (!match) {
                 // Smooth physiological firelight knee on skin (0.85) preserves facial pores & form right beside hearths/torches!
@@ -2253,7 +2281,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             st.metallic = metallic;
             st.coatWeight = max(saturate(wet.wet * 0.75f + wet.puddle * 1.05f), ((base == 2u && iceMask < 0.08f) || isTruePbr ? (1.0f - metallic) * 0.30f : 0.0f));
             st.coatRoughness = lerp(0.14f, 0.04f, saturate(wet.puddle));
-            st.thinFilmNm = (base == 2u && metallic > 0.50f && iceMask < 0.08f) ? 460.0f : 0.0f;
+            st.thinFilmNm = (isExterior && base == 2u && metallic > 0.65f && iceMask < 0.08f) ? 460.0f : 0.0f;
             st.fuzzWeight = (isActorCloth ? 0.55f : (wet.snow > 0.40f ? 0.28f * wet.snow : 0.0f));
             st.fuzzTint = wet.snow > 0.40f ? float3(0.88f, 0.94f, 1.00f) : lerp(albedo * 1.15f + 0.04f.xxx, 1.0f.xxx, 0.25f);
             st.fuzzRoughness = wet.snow > 0.40f ? 0.52f : 0.62f;

@@ -140,8 +140,8 @@ float3 evalRisingSparks(float3 pAbs, float timeSec, float radLuma, float rawSoot
     const float3 cell = floor(sp);
     const float3 f = frac(sp);
     const float h = fireCompHash31(cell);
-    // Sparse crisp pinpoints (~5% of active plume cells carry an ember)
-    if (h < 0.945f) {
+    // Rising buoyant embers (~9% of active plume cells carry glowing drifting sparks)
+    if (h < 0.910f) {
         return float3(0.0f, 0.0f, 0.0f);
     }
     const float3 ctr = float3(
@@ -215,8 +215,8 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         return;
     }
 
-    // 28-step IGN-jittered front-to-back volumetric raymarch through live 3D Navier-Stokes Thermo + Radiance fields.
-    static const uint kSteps = 28u;
+    // 44-step IGN-jittered front-to-back volumetric raymarch through live 3D Navier-Stokes Thermo + Radiance fields.
+    static const uint kSteps = 44u;
     const float spanT = tMax - tEnter;
     const float ds = spanT / float(kSteps);
     const float jit = fireCompIgn(px, domainInvSpanW.w);
@@ -249,15 +249,15 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float3 pAbs = rayOriginAbs + rayDir * t;
         const float3 uvw = (pAbs - boxMin) * domainInvSpanW.xyz;
 
-        // Smooth 3D box-edge fade over outer 8% of volume so cube boundaries are 100% invisible.
+        // Smooth cubic-Hermite 3D box-edge fade over outer 16% of volume so cube boundaries are 100% invisible.
         const float3 edgeD = min(uvw, 1.0f.xxx - uvw);
-        const float edgeFade = smoothstep(0.0f, 0.11f, min(edgeD.x, min(edgeD.y, edgeD.z))) * (isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f)));
+        const float edgeFade = smoothstep(0.0f, 0.16f, min(edgeD.x, min(edgeD.y, edgeD.z))) * (isSkyPixel ? 1.0f : smoothstep(0.0f, 32.0f, max(sceneDist - t, 0.0f)));
         if (edgeFade <= 1.0e-4f) {
             continue;
         }
 
         // Sub-voxel domain-warped curl jitter + smooth 48u scene-depth contact feather (eliminates 64^3 orange voxel cubes on boulders/walls!):
-        const float contactFade = isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f));
+        const float contactFade = isSkyPixel ? 1.0f : smoothstep(0.0f, 32.0f, max(sceneDist - t, 0.0f));
         if (contactFade <= 0.005f) { break; }
         const float3 curlJit = float3(
             fireCompNoise3(pAbs * 0.09f + float3(0.0f, 0.0f, -camPosW.w * 2.4f)) - 0.5f,

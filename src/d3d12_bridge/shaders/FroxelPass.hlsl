@@ -408,16 +408,24 @@ float4 froxel_inject(float4 at : SV_Position) : SV_Target0 {
                 const float cosL = dot(farDir, toL / max(dL, 1.0e-3f));
                 const float phL = min(froxelHG(cosL, isInt ? 0.34f : 0.42f) * (isInt ? 1.15f : 1.45f) + 0.22f, 1.25f);
                 const float intSmoke = isInt ? (0.82f + 0.36f * cNoise(wp * 0.0085f - float3(0.0f, 0.0f, simTime * 0.14f))) : 1.0f;
-                // Daylight Video Rule VL-1 ("light the weather at the lamp"): wind-slanted rain/snow flakes resolve
-                // inside warm lamp cones + Quake-style subtle procedural firelight flicker (25:Z7)!
+                // Light-reactive suspended 3D volumetric particles (indoor dust/ember motes & outdoor rain/snow/ash):
                 float lampWeather = 1.0f;
                 if (!isInt && (weather.w > 0.08f || weather.z > 0.08f)) {
                     const float3 wFlow = float3(cloudWind.xy * 0.025f, weather.w > weather.z ? -42.0f : -14.0f);
                     const float3 streakP = (wp - wFlow * simTime) * float3(0.065f, 0.065f, weather.w > weather.z ? 0.016f : 0.048f);
                     const float flake = smoothstep(0.58f, 0.90f, cNoise(streakP));
-                    lampWeather += flake * max(weather.w, weather.z) * 0.95f;
+                    lampWeather += flake * max(weather.w, weather.z) * 1.10f;
+                } else if (dL < rL * 0.72f && rayDist < 2200.0f) {
+                    const float3 moteFlow = isInt ? float3(2.2f, -1.6f, 4.8f) : float3(cloudWind.xy * 0.012f, 3.6f);
+                    const float3 mP = (wp - moteFlow * simTime) * 0.085f;
+                    const float mCell = cHash(floor(mP));
+                    if (mCell > 0.945f) {
+                        const float mSpark = exp(-dot(frac(mP) - 0.5f, frac(mP) - 0.5f) * 26.0f);
+                        lampWeather += mSpark * (1.0f - rNorm) * (isInt ? 1.45f : 0.95f);
+                    }
                 }
                 const bool isWarmFire = (lightColS[li].r > lightColS[li].b * 1.35f);
+                const bool isWindowPortalF = isInt && (lightColS[li].b >= lightColS[li].r * 0.88f);
                 const float fireFlicker = isWarmFire
                     ? (0.94f + 0.06f * sin(simTime * 7.3f + float(li) * 2.1f) * cos(simTime * 11.7f + float(li) * 1.3f))
                     : 1.0f;
@@ -456,8 +464,8 @@ float4 froxel_inject(float4 at : SV_Position) : SV_Target0 {
                 if (!isInt && (lampWeather > 1.02f || steamBoost > 1.02f)) {
                     sigma = max(sigma, 0.000014f * att * lampWeather * steamBoost * lerp(0.35f, 1.0f, localVis));
                 }
-                const float fillRestraint = isInt ? (isWarmFire ? 0.022f : 0.011f) : (isWarmFire ? 0.16f : 0.10f);
-                const float3 localContrib = min(lightColS[li].rgb * (att * phL * localVis * tune2.y * intSmoke * lampWeather * steamBoost * fireFlicker * fillRestraint), (isInt ? 0.018f : 0.20f).xxx);
+                const float fillRestraint = isInt ? (isWarmFire ? 0.026f : (isWindowPortalF ? 0.028f : 0.011f)) : (isWarmFire ? 0.18f : 0.11f);
+                const float3 localContrib = min(lightColS[li].rgb * (att * phL * localVis * tune2.y * intSmoke * lampWeather * steamBoost * fireFlicker * fillRestraint), (isInt ? 0.028f : 0.22f).xxx);
                 inScat += localContrib;
                 worldFireBounce += lightColS[li].rgb * (att * localVis * fireFlicker * (isWarmFire ? 0.34f : 0.16f));
             }

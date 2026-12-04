@@ -37,6 +37,8 @@
 #include "../../src/engine_rt/ce_rebuild_arch.h"
 #include "../../src/engine_rt/rt_skeleton_ik.h"
 #include "../../src/engine_rt/rt_combat_ai.h"
+#include "../../src/engine_rt/rt_emitters.h"
+#include "../../src/engine_rt/rt_havok_step.h"
 #include "../../src/engine_rt/rt_world_sim.h"
 #include "../../src/worldgen/RawWorldGenTests.h"
 #include "../../src/worldgen/RawFloraEngine.h"
@@ -1055,6 +1057,74 @@ void main() {
 
 }  // namespace
 
+void TestV780EngineSolversAndCombat() {
+    // 1. Havok >60 FPS cell-entry stabilization & hitch guard (non-vacuous across 150 frames + planted >160ms hitch)
+    double ema = 1.0 / 60.0;
+    uint32_t stab = raw::rt::kCellStabilizeFrames;
+    float mt = 0.0f, mtc = 0.0f;
+    uint32_t steps = 0u, stepsC = 0u;
+    uint32_t domainChecked = 0u;
+    for (uint32_t f = 0u; f < 120u; ++f) {
+        raw::rt::ComputeHavokPhysicsStep(1.0 / 144.0, ema, stab, mt, mtc, steps, stepsC);
+        ++domainChecked;
+        if (steps != 1u || stepsC != 1u || mt > float(raw::rt::kStabilizeMaxDt) + 1e-5f) {
+            Check(false, "v780_havok_cell_entry_stabilize_bounds");
+            return;
+        }
+    }
+    Check(domainChecked == 120u && stab == 0u, "v780_havok_cell_entry_120_frames_stabilized");
+    // Steady-state at 144 FPS resumes 4 substeps and stays strictly below 1/60s
+    raw::rt::ComputeHavokPhysicsStep(1.0 / 144.0, ema, stab, mt, mtc, steps, stepsC);
+    Check(steps == 4u && mt <= float(raw::rt::kMaxHavokDt) + 1e-5f && mt < 0.010f, "v780_havok_144fps_steady_state");
+    // Planted 250ms cell-load hitch re-arms stabilization window immediately (steps == 1, mt <= 1/120)
+    raw::rt::ComputeHavokPhysicsStep(0.250, ema, stab, mt, mtc, steps, stepsC);
+    Check(steps == 1u && stab == raw::rt::kCellStabilizeFrames - 1u && mt <= float(raw::rt::kStabilizeMaxDt) + 1e-5f,
+          "v780_havok_hitch_rearms_stabilizer");
+
+    // 2. Mountain fog static suppression (alpha-blended & additive) + vanilla 2D fire card replacement
+    Check(raw::rt::ClassifyEffectDraw("textures\\effects\\FXMountainFog01.dds", "MountainFogPlane:0", false)
+              == raw::rt::EffectDrawClass::MountainFogStatic,
+          "v780_classify_alpha_mountain_fog");
+    Check(raw::rt::ClassifyEffectDraw("textures\\effects\\FXFireWithEmbers01.dds", "TorchFire:0", true)
+              == raw::rt::EffectDrawClass::VanillaFireCard,
+          "v780_classify_vanilla_fire_card");
+    Check(raw::rt::ClassifyEffectDraw("textures\\clutter\\CampfireLogs.dds", "CampfireEmberLog:0", false)
+              == raw::rt::EffectDrawClass::Normal,
+          "v780_preserve_campfire_logs_and_coals");
+    Check(raw::rt::ClassifyEffectDraw("textures\\architecture\\WhiterunWindowGlow.dds", "WindowLight:0", true)
+              == raw::rt::EffectDrawClass::WindowGlow,
+          "v780_classify_window_portal");
+    // Planted null/unrelated controls must remain Normal
+    Check(raw::rt::ClassifyEffectDraw(nullptr, nullptr, false) == raw::rt::EffectDrawClass::Normal &&
+          raw::rt::ClassifyEffectDraw("textures\\landscape\\snow01.dds", "SnowRoadMesh:0", false) == raw::rt::EffectDrawClass::Normal,
+          "v780_classify_null_and_normal_controls");
+
+    // 3. Weighted combat parry riposte + anatomical injury debuffs + low-HP squad withdrawal
+    raw::rt::CombatActorState def{}, atk{};
+    raw::rt::StepCombatTimers(def, true, true, false, 0.016f);
+    raw::rt::IncomingHit strike{40.0f, 35.0f, true, false, raw::rt::InjuryZone::Head, 4.35f};
+    const auto parryRes = raw::rt::ResolveCombatHit(def, atk, strike, 160.0f, 45.0f);
+    Check(parryRes.perfectParry && parryRes.attackerStagger && def.riposteWindowSec > 1.0f,
+          "v780_combat_timed_parry_opens_riposte");
+
+    raw::rt::CombatActorState victim{};
+    const auto riposteRes = raw::rt::ResolveCombatHit(victim, def, strike, 160.0f, 45.0f);
+    Check(riposteRes.riposteMultiplier > 1.75f && riposteRes.appliedHpDamage > 70.0f &&
+          riposteRes.inflictedInjury == raw::rt::InjuryZone::Head && victim.headTrauma01 > 0.1f,
+          "v780_combat_riposte_and_head_trauma_injury");
+
+    // Squad tactics: injured fighter drops aggression & holds cautious spacing
+    const float tPos[3] = {0.0f, 0.0f, 0.0f};
+    const float tFwd[2] = {0.0f, 1.0f};
+    std::vector<raw::rt::CombatAgentSnapshot> squad = {
+        {1u, {0.0f, 100.0f, 0.0f}, 0.95f, false, false},
+        {2u, {10.0f, 140.0f, 0.0f}, 0.22f, false, false},
+    };
+    const auto orders = raw::rt::CoordinateSquadTactics(tPos, tFwd, squad, 2u);
+    Check(orders.size() == 2u && orders[0].role == raw::rt::TacticalRole::Vanguard && orders[1].aggression < 0.40f,
+          "v780_squad_injured_cautious_withdrawal");
+}
+
 int main() {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     TestZydisGetters();
@@ -1161,6 +1231,7 @@ int main() {
     raw::v50::RunApexV50RuntimeChecks(Check);
     raw::v60::RunApexV60CoreRuntimeChecks(Check);
     raw::v70::RunApexV70CoreRuntimeChecks(Check);
+    TestV780EngineSolversAndCombat();
     std::printf("ce_runtime_check: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

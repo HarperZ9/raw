@@ -71,6 +71,24 @@ static_assert(kCe17104OffPassProp == 0x08u && kCe17104OffPassGeo == 0x10u && kCe
               kCe17104OffAlphaFlags == 0x30u && kCe17104OffPropMat == 0x78u && kCe17104OffMatBaseCol == 0x48u,
               "BSRenderPass/BSGeometry emitter ABI lock");
 
+const char* const kWindow[] = {"window", "skylight", "stainedglass", "glassglow", nullptr};
+
+bool ReplaceVanillaFireEnabled() {
+    static int s_val = -1;
+    if (s_val < 0) {
+        s_val = GetPrivateProfileIntA("EngineRT", "ReplaceVanillaFire", 1, "d3d11_proxy.ini");
+    }
+    return s_val != 0;
+}
+
+bool SuppressMountainFogEnabled() {
+    static int s_val = -1;
+    if (s_val < 0) {
+        s_val = GetPrivateProfileIntA("EngineRT", "SuppressMountainFog", 1, "d3d11_proxy.ini");
+    }
+    return s_val != 0;
+}
+
 // the draw's fields, read under structured exception handling (no objects that need unwinding here)
 bool ReadDraw(uint64_t pass, Raw* r, char* path, size_t pathMax) {
     auto no = [](int k) { ++g_why[k]; return false; };
@@ -78,15 +96,32 @@ bool ReadDraw(uint64_t pass, Raw* r, char* path, size_t pathMax) {
         const auto* prop = *reinterpret_cast<const uint8_t* const*>(pass + 0x08);
         const auto* geo = *reinterpret_cast<const uint8_t* const*>(pass + 0x10);
         if (!prop || !geo) return no(0);
-        const auto* alpha = *reinterpret_cast<const uint8_t* const*>(geo + 0x120);
-        if (!alpha) return no(1);
-        const uint16_t af = *reinterpret_cast<const uint16_t*>(alpha + 0x30);
-        if (!(af & 1)) return no(2);
-        // additive: destination factor ONE (0), or source ONE with destination ONE-MINUS-SOURCE-ALPHA (premultiplied glow)
-        const uint32_t src = (af >> 1) & 0xF, dst = (af >> 5) & 0xF;
-        if (dst != 0 && !(src == 0 && dst == 7)) return no(3);
         const auto* mat = *reinterpret_cast<const uint8_t* const*>(prop + 0x78);
         if (!mat) return no(4);
+        const char* p = *reinterpret_cast<const char* const*>(mat + 0x70);
+        const char* nodeName = *reinterpret_cast<const char* const*>(geo + 0x10);
+
+        // Inspect blend state first, but classify mountain-fog statics & vanilla fire cards BEFORE
+        // rejecting non-additive draws: Skyrim's FXMountainFog* cards use standard alpha blending (src=6,dst=7)!
+        bool isAdditive = false;
+        const auto* alpha = *reinterpret_cast<const uint8_t* const*>(geo + 0x120);
+        if (alpha) {
+            const uint16_t af = *reinterpret_cast<const uint16_t*>(alpha + 0x30);
+            if (af & 1) {
+                const uint32_t src = (af >> 1) & 0xF, dst = (af >> 5) & 0xF;
+                isAdditive = (dst == 0) || (src == 0 && dst == 7);
+            }
+        }
+
+        const EffectDrawClass cls = ClassifyEffectDraw(p, nodeName, isAdditive);
+        if (cls == EffectDrawClass::MountainFogStatic) {
+            if (SuppressMountainFogEnabled()) {
+                *reinterpret_cast<float*>(const_cast<uint8_t*>(mat) + 0x54) = 0.0f;
+                *reinterpret_cast<float*>(const_cast<uint8_t*>(mat) + 0x6C) = 0.0f;
+            }
+            return no(6);
+        }
+
         float base[4], scale;
         std::memcpy(base, mat + 0x48, 16);
         std::memcpy(&scale, mat + 0x6C, 4);
@@ -94,20 +129,29 @@ bool ReadDraw(uint64_t pass, Raw* r, char* path, size_t pathMax) {
         r->geo = geo;
         std::memcpy(r->pos, geo + 0xE4, 12);
         std::memcpy(&r->radius, geo + 0xF0, 4);
-        const char* p = *reinterpret_cast<const char* const*>(mat + 0x70);
-        // Replace Skyrim's static 2011 2D mountain-fog, cloud, and giant valley-mist billboard cards with RAW's
-        // world-locked 160x90x64 3D Froxel Volumetric Participating Media by cleanly zeroing their material alpha.
-        if (r->radius >= 260.0f && p) {
-            char mBuf[96] = {};
-            for (size_t i = 0; i + 1 < sizeof mBuf && p[i]; ++i) {
-                const char c = p[i];
-                mBuf[i] = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
-            }
-            if (std::strstr(mBuf, "mountainfog") || std::strstr(mBuf, "fxclouds") ||
-                std::strstr(mBuf, "fxmist") || std::strstr(mBuf, "fxfog") || std::strstr(mBuf, "fxlowfog")) {
+
+        // True vanilla 2D flame flipbook replacement: record exact world anchor (geo + 0xE4) for RAW's
+        // 3D Navier-Stokes fire solver, then mute the flat 2011 GIF card alpha while leaving glowing logs/coals.
+        if (cls == EffectDrawClass::VanillaFireCard) {
+            if (ReplaceVanillaFireEnabled()) {
                 *reinterpret_cast<float*>(const_cast<uint8_t*>(mat) + 0x54) = 0.0f;
             }
+            if (!(r->radius > 0.5f && r->radius < 420.0f)) return no(6);
+            const float a = std::max(std::clamp(base[3], 0.0f, 1.0f), 0.72f);
+            for (int i = 0; i < 3; ++i) {
+                const float cVal = std::clamp(base[i], 0.0f, 16.0f);
+                r->color[i] = std::max(cVal, i == 0 ? 1.15f : (i == 1 ? 0.58f : 0.16f)) * std::max(scale, 0.85f) * a;
+            }
+            for (size_t i = 0; p && i + 1 < pathMax && p[i]; ++i) path[i] = p[i];
+            if (path[0] == '\0') std::snprintf(path, pathMax, "fxfire_replaced");
+            return true;
         }
+
+        if (!alpha) return no(1);
+        const uint16_t af = *reinterpret_cast<const uint16_t*>(alpha + 0x30);
+        if (!(af & 1)) return no(2);
+        if (!isAdditive) return no(3);
+
         // over 400 units the glow is a mist or spray plane, not a source (ec7-4: radii of 480 to 1,540 were mist
         // over water and a whole-room effect in the inn)
         if (!(r->radius > 0.5f && r->radius < 400.0f)) return no(6);
@@ -138,8 +182,6 @@ void Note(uint64_t pass) {
     g_raw.push_back(r);
 }
 
-const char* const kWindow[] = {"window", "skylight", "stainedglass", "glassglow", nullptr};
-
 bool ReadWindowLight(uint64_t pass, Raw* r) {
     __try {
         const auto* geo = *reinterpret_cast<const uint8_t* const*>(pass + 0x10);
@@ -147,21 +189,15 @@ bool ReadWindowLight(uint64_t pass, Raw* r) {
         const char* name = *reinterpret_cast<const char* const*>(geo + 0x10);
         if (!name || !name[0]) return false;
         char buf[96] = {};
-        for (size_t i = 0; i + 1 < sizeof buf && name[i]; ++i) {
-            const char c = name[i];
-            buf[i] = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
-        }
-        bool isWin = false;
-        for (const char* const* w = kWindow; *w; ++w) {
-            if (std::strstr(buf, *w)) { isWin = true; break; }
-        }
-        if (!isWin) return false;
+        detail::EmitterLowerCopy(name, buf, sizeof buf);
+        if (!detail::EmitterStrContainsAny(buf, kWindow)) return false;
         r->geo = geo;
         std::memcpy(r->pos, geo + 0xE4, 12);
         std::memcpy(&r->radius, geo + 0xF0, 4);
-        if (!(r->radius >= 12.0f && r->radius <= 360.0f)) return false;
-        // True 3D world-space window portal light (daylight-warm ivory default; modulated by exterior sun in Lighting.hlsl).
-        r->color[0] = 1.45f; r->color[1] = 1.38f; r->color[2] = 1.28f;
+        if (!(r->radius >= 12.0f && r->radius <= 380.0f)) return false;
+        // True 3D world-space indoor window portal light (strong directional bounce + dust-beam shaft anchor).
+        r->radius = std::clamp(r->radius * 2.4f, 180.0f, 520.0f);
+        r->color[0] = 2.05f; r->color[1] = 1.98f; r->color[2] = 1.88f;
         r->flags = kLightEmitter;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {

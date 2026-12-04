@@ -9,6 +9,7 @@
 
 #include "ProxyAPI.h"
 #include "rt_callgraph.h"
+#include "rt_havok_step.h"
 #include "rt_image.h"
 
 namespace raw::rt {
@@ -38,9 +39,11 @@ void ControlSetProxy(SB::Proxy::ProxyInterface* proxy);
 std::string ResizeShadowAtlas(const Image& img, const std::vector<RefTarget>& refs, uint32_t size);
 
 // Native high-FPS Havok physics & gameclock untying (replaces SSE Display Tweaks):
-// unlocks bLockFramerate:Display and dynamically tracks fMaxTime:HAVOK / fMaxTimeComplex:HAVOK to live frame time.
+// unlocks bLockFramerate:Display and dynamically tracks fMaxTime:HAVOK / fMaxTimeComplex:HAVOK to live frame time,
+// with a cell-entry stabilization window that prevents clutter explosions above 60 FPS on cell transitions.
 std::string HavokFixInit(const Image& img, const std::vector<RefTarget>& refs);
 void HavokFixOnPresent();
+void HavokFixNotifyCellChange(uint32_t spaceKey, bool isInterior);
 
 // Native engine-level architectural upgrades (multithreaded bones/particles/facegen/trees/lip, Papyrus VM budget,
 // +47% near-plane Z precision, preemptive cell unload). Applied before [EngineSet] so user overrides win.

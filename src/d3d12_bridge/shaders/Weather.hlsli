@@ -96,32 +96,35 @@ Wet wetAt(float3 p, float3 n, float3 ng, float skyVis) {
     if (effWet <= 0.0f && weather.y <= 0.0f && effSnow <= 0.0f) { return w; }
     const float3 wp = p + camPosW.xyz;
     const float2 wDir = normalize(cloudWind.xy + float2(1.0f, 0.35f));
+    const float nBlendZ = lerp(n.z, ng.z, 0.35f);
     if (effSnow > 0.0f) {
-        // Localized wind-sculpted snow accumulation (SKY-09):
-        // Packs thicker on upward ledges & windward slopes, increases naturally with altitude,
-        // and stays clear under roofs/bridges/overhangs via hardware RT skyVis.
-        const float face = saturate((ng.z - 0.32f) / 0.45f) * saturate((n.z - 0.18f) / 0.52f);
+        // Localized wind-sculpted snow accumulation (SKY-09) with smooth feathered normal/drift blending:
+        // Packs thicker on upward ledges & windward slopes, rises naturally with altitude,
+        // and blends organically across curved road/terrain triangles without polygonal cutouts.
+        const float face = smoothstep(0.26f, 0.78f, nBlendZ) * smoothstep(0.16f, 0.72f, n.z);
         const float windward = saturate(dot(n.xy, -wDir) * 0.5f + 0.5f);
         const float drift = puddleField(wp.xy * 0.65f + 31.0f);
         const float sastrugi = valueNoise(wp.xy * 0.045f + wDir * 2.5f);
         const float altBoost = smoothstep(1800.0f, 9500.0f, wp.z) * 0.25f;
         const float snowAmt = saturate(effSnow + altBoost);
         const float driftShape = 0.48f + 0.34f * drift + 0.18f * sastrugi * (0.6f + 0.4f * windward);
-        w.snow = saturate((face * driftShape - (1.0f - snowAmt)) * 3.2f) * skyVis;
+        const float snowMaskRaw = face * driftShape - (1.0f - snowAmt);
+        w.snow = smoothstep(-0.10f, 0.32f, snowMaskRaw) * skyVis;
     }
     // Wind-driven rain wetness: upward surfaces soak fastest; windward vertical walls catch rain streaks.
-    const float up = saturate((n.z - 0.12f) / 0.58f);
+    const float up = smoothstep(0.12f, 0.72f, n.z);
     const float windWall = saturate(dot(n.xy, -wDir)) * weather.w * 0.45f;
     w.wet = saturate(effWet * saturate(lerp(0.32f, 1.0f, up) + windWall) * skyVis);
     if (weather.y > 0.0f) {
-        const float flat = saturate((ng.z - 0.88f) / 0.08f);
+        const float flat = smoothstep(0.68f, 0.94f, nBlendZ);
         const float fNoise = puddleField(wp.xy);
         // Wave 75: Heightfield-coupled world-space puddle drainage concavity (100% screen-edge invariant):
         const float drainConcav = rawWorldDrainageConcavity(wp.xy);
         const float f = saturate(fNoise * 0.68f + drainConcav * 0.32f);
-        w.puddle = saturate((f - (1.0f - 0.62f * weather.y)) * 8.0f) * flat * skyVis;
+        const float pEdge = f - (1.0f - 0.62f * weather.y);
+        w.puddle = smoothstep(-0.04f, 0.14f, pEdge) * flat * skyVis;
         // Damp capillary meniscus ring around every puddle edge.
-        const float dampRing = saturate((f - (1.0f - 0.72f * weather.y)) * 6.0f) * flat * skyVis;
+        const float dampRing = smoothstep(-0.14f, 0.10f, f - (1.0f - 0.72f * weather.y)) * flat * skyVis;
         w.wet = max(w.wet, dampRing * 0.85f);
     }
     return w;

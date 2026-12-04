@@ -1,5 +1,6 @@
 // Live engine state (RAW engine runtime). Original work, MIT. See rt_livestate.h.
 #include "rt_livestate.h"
+#include "rt_control.h"
 #include "rt_version.h"
 
 #include <windows.h>
@@ -288,6 +289,9 @@ void SyncCellLights(Snapshot* s) {
     if (spaceKey == 0 || spaceKey != g_cachedCellId) {
         g_cellLights.clear();
         g_cachedCellId = spaceKey;
+        if (spaceKey != 0) {
+            HavokFixNotifyCellChange(spaceKey, s->interior);
+        }
     }
     if (!s->interior) {
         // Prune distant exterior lights beyond 7,500u from player so the cache stays fresh as you travel across Skyrim:

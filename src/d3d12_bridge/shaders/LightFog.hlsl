@@ -978,9 +978,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 baseSky = lerp(baseSky * horWarmTint, fullSky, lowHorExt * 0.28f);
             }
             // Wave 29 Target-Frame Cirrus-Gated 22-Degree Hexagonal Ice-Crystal Halo & Sundogs (own-08..11):
-            // Intersects each sky ray with the curved 10 km cirrus ice-crystal shell (R=6360+10 km) and modulates the
-            // 6-band Snell minimum-deviation dispersion (21.7 deg red inside -> 22.5 deg violet outside) by actual cirrus crystal density!
-            if ((1.0f - isExotic) > 0.2f && sDir.z > 0.04f) {
+            // Strictly attenuated when overcastDeck > 0.28 so dense winter overcast never forms a false sun halo ring.
+            const float clearSkyHaloW = 1.0f - smoothstep(0.24f, 0.50f, overcastDeck);
+            if ((1.0f - isExotic) > 0.2f && sDir.z > 0.04f && clearSkyHaloW > 0.02f) {
                 const float coldAir = saturate(weather.z * 1.25f + smoothstep(2200.0f, 4400.0f, camPosW.z) * 0.65f + saturate(clouds.x - 0.18f) * 0.55f);
                 if (coldAir > 0.15f) {
                     const float rEC = 6360.0f;
@@ -991,13 +991,12 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                     const float cirCrystal = lerp(0.30f, 1.0f, cirWisp);
                     if (nightSkyW > 0.20f && sunDir.w > 0.5f && sunDir.z > 0.10f) {
                         const float mAng = acos(clamp(dot(sDir, normalize(sunDir.xyz)), -1.0f, 1.0f));
-                        // Forbidden dark inner sky inside 21.5 deg + crisp red-inner / blue-outer Snell dispersion:
                         const float halo22 = exp(-pow((mAng - 0.381f) / 0.020f, 2.0f)) * smoothstep(0.345f, 0.376f, mAng);
                         const float3 iceDisp = float3(
                             exp(-pow((mAng - 0.378f) / 0.015f, 2.0f)),
                             exp(-pow((mAng - 0.384f) / 0.017f, 2.0f)),
                             exp(-pow((mAng - 0.393f) / 0.019f, 2.0f)));
-                        baseSky += (float3(0.95f, 0.86f, 0.72f) * halo22 * 0.45f + iceDisp * 0.55f) * (coldAir * cirCrystal * nightSkyW * (1.0f - cover * 0.65f) * 0.036f);
+                        baseSky += (float3(0.95f, 0.86f, 0.72f) * halo22 * 0.45f + iceDisp * 0.55f) * (coldAir * cirCrystal * nightSkyW * clearSkyHaloW * (1.0f - cover * 0.65f) * 0.036f);
                     } else if (dayW > 0.20f && aElev > 0.04f && aElev < 0.34f && weather.z > 0.10f) {
                         const float sAng = acos(clamp(dot(sDir, aSun), -1.0f, 1.0f));
                         const float elevDiff = abs(sDir.z - aSun.z);
@@ -1006,20 +1005,20 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                             exp(-pow((sAng - 0.378f) / 0.015f, 2.0f)),
                             exp(-pow((sAng - 0.384f) / 0.017f, 2.0f)),
                             exp(-pow((sAng - 0.393f) / 0.020f, 2.0f)));
-                        baseSky += (float3(1.12f, 0.92f, 0.70f) * parhelia * 0.55f + dogDisp * 0.45f) * (coldAir * cirCrystal * dayW * (1.0f - cover * 0.55f) * 0.105f);
+                        baseSky += (float3(1.12f, 0.92f, 0.70f) * parhelia * 0.55f + dogDisp * 0.45f) * (coldAir * cirCrystal * dayW * clearSkyHaloW * (1.0f - cover * 0.55f) * 0.085f);
                     }
                 }
             }
             // Wave 81: Physical world-space angular 42-deg rain-mist bow & 22-deg ice-crystal halo scattering (0 screen-UV drift):
-            // Strictly gate liquid rain-bows OFF during snowstorms (weather.z > 0.04) or solid overcast!
-            const float liquidRainBowW = (weather.z < 0.04f && cover < 0.82f) ? weather.w : 0.0f;
-            if ((1.0f - isExotic) > 0.2f && dayW > 0.12f && sDir.z > 0.02f && (liquidRainBowW > 0.12f || weather.z > 0.14f)) {
+            // Strictly gate liquid rain-bows and ice halos OFF during solid overcast so winter snow skies stay natural.
+            const float liquidRainBowW = (weather.z < 0.04f && cover < 0.78f) ? weather.w : 0.0f;
+            if ((1.0f - isExotic) > 0.2f && dayW > 0.12f && sDir.z > 0.02f && clearSkyHaloW > 0.02f && (liquidRainBowW > 0.12f || weather.z > 0.14f)) {
                 const float altMetersW81 = max(camPosW.z * (1.0f / 70.0f), 0.0f);
                 const float tempAtmoW81  = lerp(9.0f, -6.0f, saturate(weather.z * 1.15f));
-                const float ctW81        = saturate(1.0f - cover * 0.82f);
+                const float ctW81        = saturate(1.0f - cover * 0.85f) * clearSkyHaloW;
                 const RawAtmoHaloResult atmoW81 = rawEvalAtmoSpectralHalo(
                     sDir, aSun, liquidRainBowW, weather.z, ctW81, altMetersW81, tempAtmoW81);
-                baseSky += atmoW81.haloRGB * ((1.0f - isExotic) * dayW * 0.32f);
+                baseSky += atmoW81.haloRGB * ((1.0f - isExotic) * dayW * clearSkyHaloW * 0.26f);
             }
             if ((flags.x & FLAG_CLOUDS) != 0u) {
                 const float2 skyUv = (px + 0.5f) * dims.zw;
@@ -1047,23 +1046,24 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                             const int2 sunPx = clamp(int2(sunScr.xy), int2(0, 0), int2(dims.xy) - 1);
                             const float sunClear = (Depth.Load(int3(sunPx, 0)) >= 0.9999f) ? 1.0f : 0.0f;
                             const float sunClT = Clouds.SampleLevel(Lin, saturate(sunUv), 0.0f).a;
-                            const float flareVis = sunClear * pow(saturate(sunClT), 0.75f) * edgeFadeS * sunDiscGate;
+                            const float clearFlareGate = (1.0f - smoothstep(0.24f, 0.50f, overcastDeck)) * smoothstep(0.55f, 0.88f, sunClT);
+                            const float flareVis = sunClear * clearFlareGate * edgeFadeS * sunDiscGate;
                             if (flareVis > 0.01f) {
                                 const float2 aspectS = float2(dims.x * dims.w, 1.0f);
                                 const float2 curUv = (px + 0.5f) * dims.zw;
                                 const float2 toSunUv = (curUv - sunUv) * aspectS;
-                                // Subtle horizontal anamorphic streak + warm optical veiling glare + spectral 6-ray aperture diffraction (photos 16/23):
+                                // Subtle horizontal anamorphic streak + warm optical veiling glare + controlled 6-ray aperture diffraction:
                                 const float rSunLen = length(toSunUv);
-                                const float anam = exp(-abs(toSunUv.y) * 48.0f) * exp(-abs(toSunUv.x) * 3.4f) * 0.24f;
-                                const float veil = exp(-rSunLen * 2.5f) * 0.14f;
+                                const float anam = exp(-abs(toSunUv.y) * 52.0f) * exp(-abs(toSunUv.x) * 3.8f) * 0.18f;
+                                const float veil = exp(-rSunLen * 3.0f) * 0.09f;
                                 const float angS = atan2(toSunUv.y, toSunUv.x);
-                                const float spoke6 = pow(abs(cos(angS * 3.0f)), 24.0f) * exp(-rSunLen * 6.5f);
+                                const float spoke6 = pow(abs(cos(angS * 3.0f)), 24.0f) * exp(-rSunLen * 7.2f);
                                 const float3 prismCol = float3(
-                                    0.65f + 0.35f * cos(rSunLen * 22.0f),
-                                    0.65f + 0.35f * cos(rSunLen * 22.0f - 2.094f),
-                                    0.65f + 0.35f * cos(rSunLen * 22.0f - 4.188f));
-                                const float3 flareCol = lerp(float3(1.0f, 0.92f, 0.78f), float3(1.0f, 0.52f, 0.20f), lowS);
-                                float3 lensAdd = flareCol * (anam + veil) + prismCol * (spoke6 * 0.28f);
+                                    0.72f + 0.28f * cos(rSunLen * 18.0f),
+                                    0.72f + 0.28f * cos(rSunLen * 18.0f - 2.094f),
+                                    0.72f + 0.28f * cos(rSunLen * 18.0f - 4.188f));
+                                const float3 flareCol = lerp(float3(1.0f, 0.94f, 0.84f), float3(1.0f, 0.56f, 0.24f), lowS);
+                                float3 lensAdd = flareCol * (anam + veil) + prismCol * (spoke6 * 0.14f);
                                 // 3 chromatic multi-element optical ghosts mirrored across the optical center (0.5, 0.5):
                                 const float2 axis = float2(0.5f, 0.5f) - sunUv;
                                 static const float kGPos[3]  = { 0.55f, 1.15f, 1.68f };
@@ -1121,9 +1121,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             if ((flags.x & FLAG_UNDERWATER) == 0u && !isCelestial && (weather.w > 0.05f || weather.z > 0.05f)) {
                 baseSky += evalVolumetricParallaxPrecip(eyeCel, sDir, 100000.0f, 1.0f, baseSky, aSun, nightSkyW, 0.0f, false);
             }
-            // AAAA Red Mountain Distant Volcanic Ash & Incandescent Magma Plume Solver (Solstheim / Raven Rock):
-            // Renders a drifting 3D billowing volcanic plume illuminated from below by Stefan-Boltzmann caldera magma!
-            if (camPosW.x > 115000.0f && sDir.z > -0.01f && sDir.z < 0.42f && (1.0f - isExotic) > 0.2f) {
+            // AAAA Red Mountain Distant Volcanic Ash & Incandescent Magma Plume Solver (Solstheim / Raven Rock only via FLAG_SOLSTHEIM):
+            // Renders a drifting 3D billowing volcanic plume illuminated from below by Stefan-Boltzmann caldera magma.
+            if ((flags.x & FLAG_SOLSTHEIM) != 0u && sDir.z > -0.01f && sDir.z < 0.42f && (1.0f - isExotic) > 0.2f) {
                 const float2 redMtnDir = normalize(float2(-0.62f, -0.78f));
                 const float2 wDriftV = normalize(cloudWind.xy + float2(1.0f, 0.35f));
                 const float azAlign = dot(normalize(sDir.xy + float2(1.0e-5f, 0.0f)), redMtnDir);

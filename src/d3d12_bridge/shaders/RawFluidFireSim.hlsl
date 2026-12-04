@@ -498,12 +498,14 @@ void cs_fire_forces_combust(uint3 tid : SV_DispatchThreadID)
     const float3 eta = float3(wR - wL, wU - wD, wT - wB) * inv2h;
     const float etaLen = length(eta);
     const float3 N = (etaLen > 1.0e-5f) ? (eta / etaLen) : float3(0.0f, 0.0f, 0.0f);
-    // Boost buoyant vortex confinement in the active combustion shear layer (900K..2800K) for crisp flickering flame tongues
-    const float shearBand = smoothstep(750.0f, 1350.0f, T) * (1.0f - 0.35f * smoothstep(2400.0f, 3400.0f, T));
+    // Boost buoyant Kolmogorov dual-scale vortex confinement in the active combustion shear layer (750K..3400K)
+    const float shearBand = smoothstep(750.0f, 1350.0f, T) * (1.0f - 0.25f * smoothstep(2500.0f, 3500.0f, T));
     const float3 wpForces = voxelToWorld(id);
-    const float3 microSwirl = fireCurlNoise3D(wpForces * (0.14f / max(h, 0.25f)) - float3(0.0f, 0.0f, dtAndTime.y * 3.4f));
-    const float3 fVort = (physicsA.x * (1.0f + 0.35f * shearBand)) * h * cross(N, omegaC)
-                       + microSwirl * (shearBand * min(physicsA.x, 3.0f) * 2.2f);
+    const float3 microSwirl0 = fireCurlNoise3D(wpForces * (0.14f / max(h, 0.25f)) - float3(0.0f, 0.0f, dtAndTime.y * 3.8f));
+    const float3 microSwirl1 = fireCurlNoise3D(wpForces * (0.31f / max(h, 0.25f)) - float3(0.0f, 0.0f, dtAndTime.y * 6.4f) + float3(13.7f, 5.1f, 2.3f));
+    const float3 microSwirl = microSwirl0 * 0.65f + microSwirl1 * 0.35f;
+    const float3 fVort = (physicsA.x * (1.15f + 0.50f * shearBand)) * h * cross(N, omegaC)
+                       + microSwirl * (shearBand * min(physicsA.x, 3.6f) * 3.1f);
 
     // 2) Z-up Thermal Buoyancy: (alpha * (T - T_amb) - beta * soot) * z_hat
     const float fBuoyZ = physicsA.y * (T - tAmb) - physicsA.z * soot;

@@ -52,19 +52,21 @@ void rawApplyNeuralBc7Detail8x8(
     float2 albGrad,
     float albLap)
 {
-    // Active inside 18 meters (1260 Skyrim units) on architectural, rock, metal, wood, ice, and armor surfaces
-    if (viewZ >= 1260.0f || rawClass14 == 0u || rawClass14 == 6u || rawClass14 == 7u || rawClass14 == 8u || rawClass14 == 14u) {
+    // Active inside 37 meters (2600 Skyrim units) on architectural, stone masonry, rock, metal, wood, cloth, ice, and armor surfaces
+    if (viewZ >= 2600.0f || rawClass14 == 0u || rawClass14 == 7u || rawClass14 == 8u || rawClass14 == 14u) {
         return;
     }
-    const float distFade = 1.0f - smoothstep(650.0f, 1260.0f, viewZ);
+    const float distFade = 1.0f - smoothstep(1350.0f, 2600.0f, viewZ);
     if (distFade <= 0.01f) return;
 
     // Map RawClass14 onto our 8 trained NeuralBC7 material archetypes [0..7]
-    uint matId = 0u; // Nordic Granite default
+    uint matId = 0u; // Nordic Granite / Masonry default
     if (rawClass14 == 13u) matId = (albedo.r > albedo.b * 1.25f) ? 2u : 1u; // Dwemer Bronze vs Carbon Steel
     else if (rawClass14 == 12u || rawClass14 == 5u) matId = 3u;             // Split Timber
+    else if (rawClass14 == 11u) matId = 4u;                                 // Woven Fabric / Leather
     else if (rawClass14 == 9u || rawClass14 == 10u) matId = 5u;             // Glacial Ice
     else if (rawClass14 == 3u) matId = (albedo.r < 0.28f && albedo.b < 0.28f) ? 6u : 0u; // Basalt vs Granite
+    else if (rawClass14 == 6u) matId = 0u;                                  // Dressed Stone Masonry / Parallax
 
     // Dominant triplanar 8x8 micro-block UV (1 block = 8 cm = 5.6 Skyrim units -> 1 cm sub-texels!)
     const float3 an = abs(worldN);
@@ -117,9 +119,9 @@ void rawApplyNeuralBc7Detail8x8(
         out6[m] = tanh(clamp(float(s), -8.0f, 8.0f));
     }
 
-    const float3 dRgb = float3(out6[0], out6[1], out6[2]) * (0.18f * distFade);
-    const float2 dN2  = float2(out6[3], out6[4]) * (0.34f * distFade);
-    const float  dRgh = out6[5] * (0.16f * distFade);
+    const float3 dRgb = float3(out6[0], out6[1], out6[2]) * (0.20f * distFade);
+    const float2 dN2  = float2(out6[3], out6[4]) * (0.38f * distFade);
+    const float  dRgh = out6[5] * (0.18f * distFade);
 
     albedo = clamp(albedo + dRgb, 0.01f.xxx, 0.98f.xxx);
     const float3 nDeltaW = (an.z >= an.x && an.z >= an.y) ? float3(dN2.x, dN2.y, 0.0f)

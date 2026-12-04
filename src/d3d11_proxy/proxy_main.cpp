@@ -674,10 +674,10 @@ static void LazyInit()
         logPath = "d3d11_proxy.log";
 
     SB::Proxy::LogInit(logPath.c_str());
-    SB::Proxy::Log("═══════════════════════════════════════════════════════");
-    SB::Proxy::Log("  Playground d3d11 Proxy v1.0");
+    SB::Proxy::Log("=======================================================");
+    SB::Proxy::Log("  RAW DX12 v7.8.0 (Playground d3d11 Proxy)");
     SB::Proxy::Log("  Build: %s %s", __DATE__, __TIME__);
-    SB::Proxy::Log("═══════════════════════════════════════════════════════");
+    SB::Proxy::Log("=======================================================");
 
     // Load config
     LoadConfig();

@@ -135,6 +135,8 @@ void ClampLiveEngineConfig(LiveEngineConfig& cfg) {
     cfg.parryWindowMs          = ClampFinite(cfg.parryWindowMs,    60.0f, 450.0f, def.parryWindowMs);
     cfg.dodgeIFrameMs          = ClampFinite(cfg.dodgeIFrameMs,    80.0f, 500.0f, def.dodgeIFrameMs);
     cfg.dodgeStaminaCost       = ClampFinite(cfg.dodgeStaminaCost,  0.0f,  60.0f, def.dodgeStaminaCost);
+    cfg.coyoteTimeMs           = ClampFinite(cfg.coyoteTimeMs,      0.0f, 300.0f, def.coyoteTimeMs);
+    cfg.jumpBufferMs           = ClampFinite(cfg.jumpBufferMs,      0.0f, 250.0f, def.jumpBufferMs);
     cfg.hitstopScale           = ClampFinite(cfg.hitstopScale,      0.0f,   2.0f, def.hitstopScale);
     cfg.xpbdWindScale          = ClampFinite(cfg.xpbdWindScale,     0.0f,   3.0f, def.xpbdWindScale);
     cfg.fovBreathScale         = ClampFinite(cfg.fovBreathScale,    0.0f,   2.5f, def.fovBreathScale);
@@ -174,7 +176,11 @@ std::string FormatDefaultLiveConfigIni(const LiveEngineConfig& inCfg) {
        << "; Enable/disable non-spongy lethal difficulty tiers (0/1)\n"
        << "NonSpongyDifficulty=" << (c.nonSpongyDifficulty ? 1 : 0) << "\n"
        << "; Enable/disable tactical flanking squad AI combat chances (0/1)\n"
-       << "TacticalSquadAI=" << (c.tacticalSquadAi ? 1 : 0) << "\n\n"
+       << "TacticalSquadAI=" << (c.tacticalSquadAi ? 1 : 0) << "\n"
+       << "; Ledge coyote-time jump grace window in milliseconds (0..300, default 135)\n"
+       << "CoyoteTimeMs=" << fmtF(c.coyoteTimeMs, 0) << "\n"
+       << "; Pre-landing jump input buffer window in milliseconds (0..250, default 110)\n"
+       << "JumpBufferMs=" << fmtF(c.jumpBufferMs, 0) << "\n\n"
        << "[Physics]\n"
        << "; Enable/disable live post-Havok skeleton IK + 240Hz XPBD cloth/hair solver (0/1)\n"
        << "SkeletonXpbdEnabled=" << (c.skeletonXpbdEnabled ? 1 : 0) << "\n"
@@ -274,6 +280,8 @@ bool ParseLiveConfigIni(const std::string& iniText, LiveEngineConfig& outCfg) {
             else if (key == "hitstopscale" && ParseFloatVal(val, f))      cfg.hitstopScale = f;
             else if (key == "nonspongydifficulty" && ParseBoolVal(val, b)) cfg.nonSpongyDifficulty = b;
             else if (key == "tacticalsquadai" && ParseBoolVal(val, b))    cfg.tacticalSquadAi = b;
+            else if (key == "coyotetimems" && ParseFloatVal(val, f))      cfg.coyoteTimeMs = f;
+            else if (key == "jumpbufferms" && ParseFloatVal(val, f))      cfg.jumpBufferMs = f;
         }
         if (section.empty() || section == "physics") {
             if (key == "skeletonxpbdenabled" && ParseBoolVal(val, b))     cfg.skeletonXpbdEnabled = b;

@@ -165,13 +165,31 @@ void Context::ApplyTables(const RootSig* root, int first, int last, bool compute
         if (p.uav >= 0 && (dirty_ & (compute ? D_CSUAV : D_UAV))) {
             TUAV** uav = compute ? s_.csUav : s_.uav;
             UINT n = b.uavCount > 8 ? 8 : b.uavCount;
-            uint32_t base = AllocDescs(n);
-            D3D12_CPU_DESCRIPTOR_HANDLE src[8];
-            for (UINT i = 0; i < n; ++i) src[i] = uav[i] ? uav[i]->h : NullUavFor(s.sh.sd, i);
-            D3D12_CPU_DESCRIPTOR_HANDLE dst = CpuHandle(base);
-            dev_->d3d->CopyDescriptors(1, &dst, &n, n, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            if (compute) cl->SetComputeRootDescriptorTable(p.uav, GpuHandle(base));
-            else cl->SetGraphicsRootDescriptorTable(p.uav, GpuHandle(base));
+            uint64_t keys[8];
+            for (UINT i = 0; i < n; ++i) {
+                uint8_t dim = s.sh.sd && i < s.sh.sd->uavDim.size() ? s.sh.sd->uavDim[i] : 0;
+                keys[i] = uav[i] ? ((uint64_t(1) << 62) | uav[i]->uid) : ((uint64_t(3) << 62) | dim);
+            }
+            const uint64_t hash = HashBytes(keys, n * sizeof(uint64_t), n ^ 0x55AAu);
+            uint32_t base = tables_.Find(keys, n, hash);
+            if (base == ~0u) {
+                ++tables_.misses;
+                base = AllocDescs(n);
+                D3D12_CPU_DESCRIPTOR_HANDLE src[8];
+                for (UINT i = 0; i < n; ++i) src[i] = uav[i] ? uav[i]->h : NullUavFor(s.sh.sd, i);
+                D3D12_CPU_DESCRIPTOR_HANDLE dst = CpuHandle(base);
+                dev_->d3d->CopyDescriptors(1, &dst, &n, n, src, nullptr, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                tables_.Put(keys, n, hash, base);
+            } else {
+                ++tables_.hits;
+            }
+            const D3D12_GPU_DESCRIPTOR_HANDLE h = GpuHandle(base);
+            const int uavSlot = compute ? 1 : 0;
+            if (h.ptr != uavTable_[uavSlot].ptr) {
+                if (compute) cl->SetComputeRootDescriptorTable(p.uav, h);
+                else cl->SetGraphicsRootDescriptorTable(p.uav, h);
+                uavTable_[uavSlot] = h;
+            }
         }
         for (uint32_t bits = p.cbBits; bits; bits &= bits - 1) {
             const int slot = std::countr_zero(bits);
@@ -242,6 +260,7 @@ bool Context::PrepareDraw(bool indexed)
         root_ = cur_.root;
         memset(cbVa_, 0xFF, sizeof(cbVa_[0]) * 5);
         for (int i = 0; i < 5; ++i) { sampKey_[i] = ~0ull; srvTable_[i].ptr = 0; }   // root arguments start unset
+        uavTable_[0].ptr = 0;
         // Another root signature can read more shader-resource or UAV slots than the last scan covered.
         dirty_ |= kGraphicsTableBits | D_SCAN_OM | (D_SCAN_SRV0 * 0x1F) | D_SCAN_ALLSRV;
     }

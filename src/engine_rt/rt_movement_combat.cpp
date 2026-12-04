@@ -117,6 +117,52 @@ bool TryEvadeIncomingHit(DodgeControllerState& st, uint64_t nowMs,
     return true;
 }
 
+CoyoteJumpResult StepCoyoteJumpController(CoyoteJumpState& st, const CoyoteJumpInput& in) {
+    CoyoteJumpResult res{};
+    if (in.menuPaused || in.swimming || in.mounted || in.staggered) {
+        st.hasBufferedJump = false;
+        if (!in.grounded) st.coyoteConsumedThisAirborne = true;
+        return res;
+    }
+    const LiveEngineConfig cfg = GetLiveConfig();
+    const uint64_t coyoteMs = static_cast<uint64_t>(std::lround(std::max(0.0f, cfg.coyoteTimeMs)));
+    const uint64_t bufferMs = static_cast<uint64_t>(std::lround(std::max(0.0f, cfg.jumpBufferMs)));
+
+    if (in.grounded) {
+        st.hasBeenGrounded = true;
+        st.lastGroundedMs  = in.nowMs;
+        st.coyoteConsumedThisAirborne = false;
+        const bool bufValid = st.hasBufferedJump && (in.nowMs >= st.bufferedJumpPressMs) &&
+                              ((in.nowMs - st.bufferedJumpPressMs) <= bufferMs);
+        st.hasBufferedJump = false;
+        if (in.jumpEdge || bufValid) {
+            res.grantedJump    = true;
+            res.usedJumpBuffer = (!in.jumpEdge && bufValid);
+            st.coyoteConsumedThisAirborne = true;
+            if (res.usedJumpBuffer) ++st.bufferedJumpsGranted;
+        }
+        return res;
+    }
+
+    if (!in.jumpEdge) return res;
+    if (!st.coyoteConsumedThisAirborne && st.hasBeenGrounded &&
+        (in.nowMs >= st.lastGroundedMs) && ((in.nowMs - st.lastGroundedMs) <= coyoteMs)) {
+        res.grantedJump    = true;
+        res.usedCoyoteTime = true;
+        st.coyoteConsumedThisAirborne = true;
+        st.hasBufferedJump = false;
+        ++st.coyoteJumpsGranted;
+        return res;
+    }
+    if (st.coyoteConsumedThisAirborne) {
+        res.blockedDouble = true;
+        ++st.doubleJumpBlocked;
+    }
+    st.bufferedJumpPressMs = in.nowMs;
+    st.hasBufferedJump     = (bufferMs > 0ull);
+    return res;
+}
+
 // =================================================================================================
 // 2. Pure Deterministic Critically-Damped Combat / Sprint Camera FOV Breath Spring
 // =================================================================================================
@@ -572,9 +618,12 @@ bool MovementCombatGetTelemetry(MovementCombatTelemetry* out) {
     out->weaponDrawnNow     = g_mc.weaponDrawnAtomic.load(std::memory_order_relaxed) ? 1u : 0u;
     out->dodgesTriggered    = g_mc.dodge.dodgesTriggered;
     out->dodgesRejectedStam = g_mc.dodge.dodgesRejectedStamina;
-    out->evadedHits         = g_mc.dodge.evadedHits;
-    out->fovBaselineResyncs = g_mc.fov.baselineResyncCount;
-    out->baselineFovDeg     = g_mc.fov.baselineFovDeg;
+    out->evadedHits           = g_mc.dodge.evadedHits;
+    out->fovBaselineResyncs   = g_mc.fov.baselineResyncCount;
+    out->coyoteJumpsGranted   = 0u;
+    out->bufferedJumpsGranted = 0u;
+    out->doubleJumpBlocked    = 0u;
+    out->baselineFovDeg       = g_mc.fov.baselineFovDeg;
     out->appliedFovOffset   = g_mc.fov.currentOffsetDeg;
     return true;
 }

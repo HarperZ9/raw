@@ -266,6 +266,42 @@ int RunMovementCombatTests(void (*checkFn)(bool, const char*) = nullptr) {
         }
     }
 
+    // 7. Ledge Coyote-Time (135ms), Pre-Landing Jump Buffer (110ms) & Strict Anti-Double-Jump Invariant:
+    {
+        CoyoteJumpState cj{};
+        // Frame A: grounded at t=1000ms -> arms ledge grace
+        const auto rGround = StepCoyoteJumpController(cj, CoyoteJumpInput{1000ull, true, false});
+        // Frame B: step off uneven Skyrim rock at t=1120ms (120ms <= 135ms) and press Jump -> GRANTED!
+        const auto rCoyote = StepCoyoteJumpController(cj, CoyoteJumpInput{1120ull, false, true});
+        // Frame C: press Jump again midair at t=1130ms -> MUST block double-jump!
+        const auto rDouble1 = StepCoyoteJumpController(cj, CoyoteJumpInput{1130ull, false, true});
+
+        // Frame D: land & jump directly from ground at t=2000ms, then go airborne at t=2016ms & press Jump -> MUST block double-jump!
+        const auto rNormalJump = StepCoyoteJumpController(cj, CoyoteJumpInput{2000ull, true, true});
+        const auto rDouble2    = StepCoyoteJumpController(cj, CoyoteJumpInput{2016ull, false, true});
+
+        // Frame E: step off ledge from t=3000ms, press Jump late at t=3200ms (200ms > 135ms) -> rejected, buffered;
+        // land at t=3290ms (90ms <= 110ms buffer) -> buffered jump fires automatically on touchdown!
+        StepCoyoteJumpController(cj, CoyoteJumpInput{3000ull, true, false});
+        const auto rLateAir = StepCoyoteJumpController(cj, CoyoteJumpInput{3200ull, false, true});
+        const auto rLandBuf = StepCoyoteJumpController(cj, CoyoteJumpInput{3290ull, true, false});
+
+        // Frame F: planted swim/menu cancel guard clears buffered jump cleanly (also blocks midair double-jump #3)
+        const auto rAirBuf2 = StepCoyoteJumpController(cj, CoyoteJumpInput{4000ull, false, true});
+        const auto rSwimClr = StepCoyoteJumpController(cj, CoyoteJumpInput{4020ull, false, false, false, true});
+        const auto rAfterSw = StepCoyoteJumpController(cj, CoyoteJumpInput{4050ull, true, false});
+
+        const bool ok =
+            !rGround.grantedJump &&
+            (rCoyote.grantedJump && rCoyote.usedCoyoteTime && cj.coyoteJumpsGranted == 1u) &&
+            (!rDouble1.grantedJump && rDouble1.blockedDouble) &&
+            (rNormalJump.grantedJump && !rNormalJump.usedCoyoteTime) &&
+            (!rDouble2.grantedJump && rDouble2.blockedDouble) &&
+            (!rLateAir.grantedJump && rLandBuf.grantedJump && rLandBuf.usedJumpBuffer && cj.bufferedJumpsGranted == 1u) &&
+            (!rAirBuf2.grantedJump && rAirBuf2.blockedDouble && cj.doubleJumpBlocked == 3u && !rSwimClr.grantedJump && !rAfterSw.grantedJump);
+        check(ok, "coyote_time_135ms_jump_buffer_110ms_and_no_double_jump");
+    }
+
     return fail;
 }
 

@@ -19,6 +19,8 @@ struct LiveEngineConfig {
     float hitstopScale           = 1.0f;    // [0.0 .. 2.0]
     bool  nonSpongyDifficulty    = true;
     bool  tacticalSquadAi        = true;
+    float coyoteTimeMs           = 135.0f;  // [0 .. 300] ms ledge jump grace window
+    float jumpBufferMs           = 110.0f;  // [0 .. 250] ms pre-landing jump buffer
 
     // [Physics]
     bool  skeletonXpbdEnabled    = true;

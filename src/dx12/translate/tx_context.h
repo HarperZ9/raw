@@ -289,6 +289,7 @@ private:
     uint64_t sampKey_[S_COUNT];
     TableCache tables_;                   // shader-resource tables copied in this list (tx_tables.h)
     D3D12_GPU_DESCRIPTOR_HANDLE srvTable_[S_COUNT] = {};   // the table last set per stage in this list
+    D3D12_GPU_DESCRIPTOR_HANDLE uavTable_[2] = {};         // [0] PS UAV table, [1] CS UAV table last set in this list
     D3D12_CPU_DESCRIPTOR_HANDLE nullSrv_[12] = {}, nullUav_[12] = {};
     D3D12_CPU_DESCRIPTOR_HANDLE NullSrvFor(const ShaderData* sd, uint32_t slot);
     D3D12_CPU_DESCRIPTOR_HANDLE NullUavFor(const ShaderData* sd, uint32_t slot);

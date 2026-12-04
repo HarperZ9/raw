@@ -21,6 +21,15 @@ void Context::SetShader(int stage, T* s)
 
 void Context::SetCB(int stage, UINT start, UINT n, ID3D11Buffer* const* b)
 {
+    bool same = true;
+    for (UINT i = 0; i < n && start + i < 14; ++i) {
+        TBuffer* nb = b ? static_cast<TBuffer*>(b[i]) : nullptr;
+        if (s_.st[stage].cb[start + i].buf != nb || (nb && nb->core.store == Store::Renamed)) {
+            same = false;
+            break;
+        }
+    }
+    if (same) return;
     if (seg_) {
         SHead(SO_CB, uint32_t(stage), start, n);
         for (UINT i = 0; i < n; ++i) SBuf(b ? static_cast<TBuffer*>(b[i]) : nullptr);
@@ -112,8 +121,10 @@ TX_STAGE_SET(CS, ID3D11ComputeShader, S_CS)
 STDMETHODIMP_(void) Context::IASetInputLayout(ID3D11InputLayout* l)
 {
     TX_TRACE("Context::IASetInputLayout");
-    if (seg_) { SHead(SO_Layout); SObj(static_cast<TInputLayout*>(l)); }
-    holds_.Assign(s_.layout, static_cast<TInputLayout*>(l));
+    TInputLayout* nl = static_cast<TInputLayout*>(l);
+    if (s_.layout == nl) return;
+    if (seg_) { SHead(SO_Layout); SObj(nl); }
+    holds_.Assign(s_.layout, nl);
     dirty_ |= D_PSO;
 }
 
@@ -162,8 +173,8 @@ STDMETHODIMP_(void) Context::IASetIndexBuffer(ID3D11Buffer* b, DXGI_FORMAT f, UI
 STDMETHODIMP_(void) Context::IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY t)
 {
     TX_TRACE("Context::IASetPrimitiveTopology");
-    if (seg_) SHead(SO_Topo, uint32_t(t));
     if (s_.topo == t) return;
+    if (seg_) SHead(SO_Topo, uint32_t(t));
     s_.topo = t;
     dirty_ |= D_TOPO | D_PSO;
 }

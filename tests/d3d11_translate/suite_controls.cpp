@@ -40,6 +40,66 @@ void RunControls(const Opts& o, Tally& t)
     FaultControl(o, t, "control_missing_barrier", "rtt_post", raw::tx::FaultSkipBarrier, true);
     FaultControl(o, t, "control_stale_constant_buffer", "many_draws", raw::tx::FaultStaleCB, false);
 
+    // v7.4.0 Compute UAV descriptor-table deduplication & redundant IA/CB bind parity check:
+    {
+        raw::tx::CreateParams cp{};
+        cp.warp = !o.hardware;
+        cp.debugLayer = !o.noDebug;
+        ComPtr<ID3D11Device> dev;
+        ComPtr<ID3D11DeviceContext> ctx;
+        bool uavOk = SUCCEEDED(raw::tx::CreateDevice(cp, &dev, &ctx));
+        uint32_t outVal = 0;
+        raw::tx::Stats stUav{};
+        if (uavOk) {
+            static const char* kCsAdd =
+                "cbuffer K : register(b0) { uint4 addv; };\n"
+                "RWStructuredBuffer<uint> Out : register(u0);\n"
+                "[numthreads(1,1,1)] void main() { Out[0] += addv.x; }\n";
+            ComPtr<ID3DBlob> csb;
+            uavOk = SUCCEEDED(D3DCompile(kCsAdd, strlen(kCsAdd), nullptr, nullptr, nullptr, "main", "cs_5_0", 0, 0, &csb, nullptr));
+            ComPtr<ID3D11ComputeShader> cs;
+            if (uavOk) dev->CreateComputeShader(csb->GetBufferPointer(), csb->GetBufferSize(), nullptr, &cs);
+            const uint32_t initZero = 10u, cbInit[4] = {7u, 0u, 0u, 0u};
+            D3D11_BUFFER_DESC bd{4, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4};
+            D3D11_SUBRESOURCE_DATA bsd{&initZero, 0, 0};
+            D3D11_BUFFER_DESC cbd{16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+            D3D11_SUBRESOURCE_DATA cbsd{cbInit, 0, 0};
+            D3D11_BUFFER_DESC rbd{4, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
+            ComPtr<ID3D11Buffer> buf, cb, readBuf;
+            dev->CreateBuffer(&bd, &bsd, &buf);
+            dev->CreateBuffer(&cbd, &cbsd, &cb);
+            dev->CreateBuffer(&rbd, nullptr, &readBuf);
+            D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};
+            ud.Format = DXGI_FORMAT_UNKNOWN;
+            ud.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+            ud.Buffer.NumElements = 1;
+            ComPtr<ID3D11UnorderedAccessView> uav;
+            dev->CreateUnorderedAccessView(buf.Get(), &ud, &uav);
+            ID3D11UnorderedAccessView* uavs[1] = {uav.Get()}, *nullUav[1] = {nullptr};
+            ID3D11Buffer* cbs[1] = {cb.Get()};
+            ctx->CSSetShader(cs.Get(), nullptr, 0);
+            for (int iter = 0; iter < 6; ++iter) {
+                ctx->CSSetConstantBuffers(0, 1, cbs);
+                ctx->CSSetUnorderedAccessViews(0, 1, nullUav, nullptr);
+                ctx->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
+                ctx->Dispatch(1, 1, 1);
+            }
+            ctx->CopyResource(readBuf.Get(), buf.Get());
+            D3D11_MAPPED_SUBRESOURCE mp{};
+            if (SUCCEEDED(ctx->Map(readBuf.Get(), 0, D3D11_MAP_READ, 0, &mp))) {
+                outVal = *static_cast<const uint32_t*>(mp.pData);
+                ctx->Unmap(readBuf.Get(), 0);
+            }
+            ctx->ClearState();
+            ctx->Flush();
+            stUav = raw::tx::GetStats(dev.Get());
+        }
+        char ud[160];
+        snprintf(ud, sizeof(ud), "6 repeated UAV rebinds + immutable CB rebinds -> sum=%u (expected 52), debugErr=%llu",
+                 outVal, (unsigned long long)stUav.debugErrors);
+        t.Add(uavOk && outVal == 52u && stUav.debugErrors == 0, "uav_table_and_immutable_cb_dedup", ud);
+    }
+
     // Live format-preserving 1->4 curved PN-Triangle GPU subdivision test (runs TxSubdiv.hlsl on WARP/HW):
     auto renderDome = [&](bool enableSubdiv, Image& outImg, raw::tx::Stats& outSt) -> bool {
         raw::tx::CreateParams cp{};

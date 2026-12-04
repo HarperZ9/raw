@@ -71,6 +71,42 @@ bool TryEvadeIncomingHit(DodgeControllerState& st, uint64_t nowMs,
                          float* inOutTotalDamage, float* inOutPhysicalDamage, float* inOutPercentBlocked);
 
 // =================================================================================================
+// 1b. Ledge Coyote-Time Grace Window (135 ms) & Pre-Landing Jump Input Buffer (110 ms)
+// =================================================================================================
+inline constexpr uint64_t kDefaultCoyoteTimeMs = 135ull;
+inline constexpr uint64_t kDefaultJumpBufferMs = 110ull;
+
+struct CoyoteJumpInput {
+    uint64_t nowMs      = 0;
+    bool     grounded   = true;
+    bool     jumpEdge   = false;
+    bool     menuPaused = false;
+    bool     swimming   = false;
+    bool     mounted    = false;
+    bool     staggered  = false;
+};
+
+struct CoyoteJumpResult {
+    bool grantedJump    = false;
+    bool usedCoyoteTime = false;
+    bool usedJumpBuffer = false;
+    bool blockedDouble  = false;
+};
+
+struct CoyoteJumpState {
+    bool     hasBeenGrounded            = false;
+    bool     coyoteConsumedThisAirborne = false;
+    uint64_t lastGroundedMs             = 0;
+    uint64_t bufferedJumpPressMs        = 0;
+    bool     hasBufferedJump            = false;
+    uint32_t coyoteJumpsGranted         = 0;
+    uint32_t bufferedJumpsGranted       = 0;
+    uint32_t doubleJumpBlocked          = 0;
+};
+
+CoyoteJumpResult StepCoyoteJumpController(CoyoteJumpState& st, const CoyoteJumpInput& in);
+
+// =================================================================================================
 // 2. Smooth Critically-Damped Combat / Sprint Camera FOV Breath
 // =================================================================================================
 inline constexpr float kFovSprintOffsetDeg      = 4.2f;
@@ -126,9 +162,12 @@ struct MovementCombatTelemetry {
     uint8_t  weaponDrawnNow     = 0;
     uint32_t dodgesTriggered    = 0;
     uint32_t dodgesRejectedStam = 0;
-    uint32_t evadedHits         = 0;
-    uint32_t fovBaselineResyncs = 0;
-    float    baselineFovDeg     = 80.0f;
+    uint32_t evadedHits           = 0;
+    uint32_t fovBaselineResyncs   = 0;
+    uint32_t coyoteJumpsGranted   = 0;
+    uint32_t bufferedJumpsGranted = 0;
+    uint32_t doubleJumpBlocked    = 0;
+    float    baselineFovDeg       = 80.0f;
     float    appliedFovOffset   = 0.0f;
 };
 

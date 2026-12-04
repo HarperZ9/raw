@@ -84,6 +84,7 @@ void Context::BeginList()
     for (auto& k : sampKey_) k = ~0ull;
     tables_.Reset();
     for (auto& h : srvTable_) h.ptr = 0;
+    for (auto& h : uavTable_) h.ptr = 0;
 }
 
 const Chunk* Context::Pin(TBuffer* b)

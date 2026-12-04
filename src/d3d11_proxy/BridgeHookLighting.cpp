@@ -223,6 +223,7 @@ void LoadLightingConfig(const std::string& ini)
         tm.shadowLift = f("ShadowLift", tm.shadowLift); tm.highlightKnee = f("HighlightKnee", tm.highlightKnee);
         Tonemap_Set(tm);
         t.rawlss5 = i("Rawlss5", t.rawlss5 ? 1 : 0) != 0;
+        t.upscale4k = i("Upscale4k", 0) != 0;
         t.dof = i("Dof", t.dof ? 1 : 0) != 0; t.dofMaxDist = f("DofMaxDist", t.dofMaxDist);
         t.dofRadius = f("DofRadius", t.dofRadius); t.dofOrbBoost = f("DofOrbBoost", t.dofOrbBoost);
         t.dofSensor = i("DofSensor", t.dofSensor); t.dofFocalMm = f("DofFocalMm", t.dofFocalMm);

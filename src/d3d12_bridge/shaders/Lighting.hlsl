@@ -1439,7 +1439,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // Matches each center top-3 light ID (rIdx.x/y/z) across ALL 3 neighbor slots (nIdx.x/y/z) AND adds
     // 4 outer cardinal radius-2 taps on sun shadow (rv.x) so multi-tap PCSS sun penumbras are silky-smooth
     // and rock-solid across both stationary frames and cam_sweep camera motion!
-    const bool waveSunUniform = rt && (rIdx.x == 0u) &&
+    const bool waveSunUniform = rt && (rIdx.x == 0u) && (rIdx.y == 0u) && (rIdx.z == 0u) &&
         (WaveActiveAllTrue(rv.x > 0.985f) || WaveActiveAllTrue(rv.x < 0.015f));
     if (rt && !waveSunUniform) {
         rv = all(isfinite(rv)) ? saturate(rv) : 1.0f.xxxx;
@@ -1949,13 +1949,17 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         }
     }
     if (!match) {
-        const float fLuma = 0.04f + 0.96f * pow(saturate(1.0f - dot(s.n, s.v)), 5.0f) * (1.0f - s.alpha * 0.75f);
-        const float3 bldGi = sampleBldE8RadianceFurnaceSafe(p, s.n, albedo, fLuma);
-        const float3 bldSpecCone = sampleBldSpecGiConeQ16(p, reflect(-s.v, s.n), s.alpha, fLuma);
+        // Keep unshadowed coarse-clipmap NRC strictly gated by real DXR sky/contact occlusion on exteriors,
+        // and avoid injecting unoccluded light into shadowed corners or interiors where real DXR RtBounce governs.
         const float3 subCaus = (isExterior && engineWorld.z > 0.5f && engineWorld.x > -13000.0f)
             ? rawEvalSubmergedBedCaustics24(p + camPosW.xyz, engineWorld.x, sunDir.xyz, sunColour.rgb, physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w, z)
             : 0.0f.xxx;
-        bounce += sanitizeLit3(bldGi) * (isExterior ? 0.15f : 0.23f) * lerp(0.55f, 1.0f, nearGroundAo) + sanitizeLit3(bldSpecCone + subCaus * albedo);
+        if (isExterior && !rt) {
+            const float fLuma = 0.04f + 0.96f * pow(saturate(1.0f - dot(s.n, s.v)), 5.0f) * (1.0f - s.alpha * 0.75f);
+            const float3 bldGi = sampleBldE8RadianceFurnaceSafe(p, s.n, albedo, fLuma);
+            bounce += sanitizeLit3(bldGi) * (0.08f * combinedOcc * skyVis);
+        }
+        bounce += sanitizeLit3(subCaus * albedo);
     }
     if (flags.w == 37u) { return float4(renderBldE8RadianceHeatmap37(p, s.n, z), game.a); }
     if (flags.w == 38u) { return float4(renderBldE8ClipmapCascades38(p, s.n, z), game.a); }

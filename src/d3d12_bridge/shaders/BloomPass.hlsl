@@ -148,13 +148,19 @@ float4 up(float4 at : SV_Position) : SV_Target0 {
 
 // Full-res energy-conserving linear HDR composite with Wave 52 Subtle Radial Chromatic Lens Dispersion
 // on extreme HDR highlights (lum > 2.5 near frame corners: warm-amber outer / cool-cyan inner radial micro-shift!).
-// SrcA = pre-bloom linear HDR scene, SrcB = 6-level bloom pyramid mip 0.
+// SrcA = pre-bloom linear HDR scene (native or 2x SSAA), SrcB = 6-level bloom pyramid mip 0 (half output res).
 float4 composite(float4 at : SV_Position) : SV_Target0 {
-    float sw, sh;
+    float sw, sh, bw, bh;
     SrcA.GetDimensions(sw, sh);
-    const float2 dim = max(float2(sw, sh), float2(1.0f, 1.0f));
-    const float2 uv = at.xy / dim;
-    const float4 sceneRaw = SrcA.Load(int3(clamp(int2(at.xy), int2(0, 0), max(int2(dim) - 1, int2(0, 0))), 0));
+    SrcB.GetDimensions(bw, bh);
+    // Output target resolution is always 2x SrcB (bloom mip 0); if SrcA is larger (e.g. 2x SSAA 4K),
+    // sample SrcA via normalized UV instead of pixel-coord Load so the frame is never cropped to top-left 1/4.
+    const float2 outDim = max(float2(bw, bh) * 2.0f, float2(1.0f, 1.0f));
+    const float2 uv = at.xy / outDim;
+    const bool sameRes = (abs(sw - outDim.x) <= 2.0f && abs(sh - outDim.y) <= 2.0f);
+    const float4 sceneRaw = sameRes
+        ? SrcA.Load(int3(clamp(int2(at.xy), int2(0, 0), max(int2(sw, sh) - 1, int2(0, 0))), 0))
+        : SrcA.SampleLevel(Lin, uv, 0.0f);
     const float3 sceneRgb = (any(isnan(sceneRaw.rgb)) || any(isinf(sceneRaw.rgb))) ? 0.0f.xxx : max(sceneRaw.rgb, 0.0f.xxx);
     const float3 blCenter = float3(sanitizeHdrTap(SrcB.SampleLevel(Lin, uv, 0.0f).rgb));
 

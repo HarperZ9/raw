@@ -85,7 +85,7 @@ bool D3D12Bridge::ExecuteWater(ID3D11Resource* sceneHdr, ID3D11Resource* layer, 
     // Running DLSS-RR *before* RtWater gives RtWater a clean denoised scene for sharp reflections AND keeps
     // animated Gerstner waves, flowing river current, caustics & foam 100% crisp and un-smeared!
     bool slPreRan = false;
-    if (water && m->motionIn.res12) {
+    if (water && m->lastFrameHasMotion && m->motionIn.res12) {
         StreamlineHost::EvalCamera slCam{};
         if (m->camera.valid && m->lighting.hasCamera) {
             slCam.valid = true;
@@ -125,7 +125,7 @@ bool D3D12Bridge::ExecuteWater(ID3D11Resource* sceneHdr, ID3D11Resource* layer, 
     }
     bool resInWaterIn = slPreRan ? !inB : inB;
     // When there is no water this frame (interiors / dry views), run DLSS-RR after SSS as usual.
-    if (!slPreRan && m->motionIn.res12) {
+    if (!slPreRan && m->lastFrameHasMotion && m->motionIn.res12) {
         ID3D12Resource* src12 = resInWaterIn ? m->waterIn.res12.Get() : m->waterOut.res12.Get();
         ID3D12Resource* dst12 = resInWaterIn ? m->waterOut.res12.Get() : m->waterIn.res12.Get();
         StreamlineHost::EvalCamera slCam{};

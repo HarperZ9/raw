@@ -50,7 +50,7 @@ cbuffer P : register(b0) {
 
 static const uint FLAG_MATCH = 1u, FLAG_SOFT = 2u, FLAG_GGX = 4u, FLAG_FOG = 8u, FLAG_CONTACT = 16u, FLAG_AO = 32u,
                   FLAG_CASCADES = 64u, FLAG_SURFACE = 128u, FLAG_SHADOWS = 256u,
-                  FLAG_FOG_REPLACES = 512u, FLAG_RT = 1024u, FLAG_SKY = 2048u, FLAG_BOUNCE = 4096u, FLAG_REFLECT = 8192u, FLAG_BOUNCE_IN = 16384u, FLAG_CLOUDS = 32768u, FLAG_REST = 65536u, FLAG_LOD = 131072u, FLAG_ENV = 262144u, FLAG_CHAR = 524288u, FLAG_UNDERWATER = 1048576u;
+                  FLAG_FOG_REPLACES = 512u, FLAG_RT = 1024u, FLAG_SKY = 2048u, FLAG_BOUNCE = 4096u, FLAG_REFLECT = 8192u, FLAG_BOUNCE_IN = 16384u, FLAG_CLOUDS = 32768u, FLAG_REST = 65536u, FLAG_LOD = 131072u, FLAG_ENV = 262144u, FLAG_CHAR = 524288u, FLAG_UNDERWATER = 1048576u, FLAG_HAS_MOTION = 2097152u;
 static const float PI = 3.14159265358979f;
 
 // Shared 160x90x64 3D Froxel volumetric range (single source of truth for FroxelPass.hlsl and LightFog.hlsl).
@@ -107,6 +107,22 @@ float4 screenOf(float3 p) {
     const float4 c = float4(dot(worldToClip[0], q), dot(worldToClip[1], q), dot(worldToClip[2], q), dot(worldToClip[3], q));
     const float2 ndc = c.xy / c.w;
     return float4((ndc.x * 0.5f + 0.5f) / resScale.x * dims.x, (0.5f - ndc.y * 0.5f) / resScale.y * dims.y, c.z / c.w, c.w);
+}
+
+// Analytic static-world camera motion vector (prevUv - curUv) using prevWorldToClip.
+// Guarantees exact temporal reprojection for RAWLSS, RT shadows, GI, and reflections even if the game's
+// motion-vector buffer is unavailable on a frame.
+float2 analyticCamMotionUv(float2 uv, float3 pW) {
+    if (proj.z < 1.5f) { return 0.0f.xx; }
+    const float4 q = float4(pW, 1.0f);
+    const float4 c = float4(dot(prevWorldToClip[0], q), dot(prevWorldToClip[1], q),
+                            dot(prevWorldToClip[2], q), dot(prevWorldToClip[3], q));
+    if (!all(isfinite(c)) || c.w <= 1.0e-4f) { return 0.0f.xx; }
+    const float2 ndc = c.xy / c.w;
+    const float2 rs = (resScale.x > 0.01f && resScale.y > 0.01f) ? resScale.xy : float2(1.0f, 1.0f);
+    const float2 puv = float2((ndc.x * 0.5f + 0.5f) / rs.x, (0.5f - ndc.y * 0.5f) / rs.y);
+    const float2 mv = puv - uv;
+    return all(isfinite(mv)) ? clamp(mv, -0.25f.xx, 0.25f.xx) : 0.0f.xx;
 }
 
 // The game's normal target: n.xy / sqrt(8 - 8 n.z) + 0.5 in its view space (z into the screen),

@@ -89,7 +89,7 @@ struct LightingTuning
     bool  water = true;             // Water
     // Pre-Pass DSLR / Medium Format Camera & DoF Optics (DofPass.hlsl) + RAWLSS 5.0 (Rawlss5Pass.hlsl):
     bool  rawlss5 = true;
-    bool  upscale4k = true;           // Rawlss5: native SM 6.9 FP16 3D-Guided Neural & Physical Reconstruction
+    bool  upscale4k = false;          // Optional 2x SSAA 4K pass (disabled by default to match native swapchain 1:1)
     bool  dof = true;               // Dof: 5-pass 91-tap concentric physical DSLR / Medium Format cinema DoF
     float dofMaxDist = 360.0f;      // DofMaxDist: master DoF optical gain (0=off, 150..2500)
     float dofRadius = 6.5f;         // DofRadius: max bokeh aperture radius (2..18 px)

@@ -131,7 +131,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     // Search a compact wind-tilted buoyant inverted cone below current pixel for verified real scene-rendered flame cores
     // (tight local plume footprint so secondary LightFog smoke never double-stacks over 3D Navier-Stokes fire!).
     static const float kTierFrac[8] = { 0.008f, 0.016f, 0.028f, 0.044f, 0.064f, 0.088f, 0.115f, 0.145f };
-    const float maxConePx = min(dims.y, 1080.0f) * 0.28f;
+    const float maxConePx = min(dims.y, 1440.0f) * 0.62f;
 
     float bestFlame = 0.0f;
     float2 bestPx   = px;
@@ -152,7 +152,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     }
 
     // Wind-tilted inverted buoyant cone search downward toward flame bases:
-    [unroll] for (int ti = 0; ti < 8; ti += 2) {
+    [unroll] for (int ti = 0; ti < 8; ++ti) {
         const float dPx = kTierFrac[ti] * maxConePx * (0.86f + 0.28f * jit);
         const float spreadPx = dPx * lerp(0.22f, 0.32f, eddyDisp);
         [unroll] for (int sideI = 0; sideI < 2; ++sideI) {
@@ -212,7 +212,7 @@ float4 evalVolumetricFirePlumes(float3 eye, float3 w, float dist, float curZ, fl
     if (tExit <= tEnter + 0.4f) { return float4(0.0f, 0.0f, 0.0f, 1.0f); }
 
     const float distFade = (1.0f - smoothstep(850.0f, 1400.0f, tMid)) * saturate(bestFlame * 1.05f);
-    const int kSteps = 4;
+    const int kSteps = 8;
     const float ds = (tExit - tEnter) * (1.0f / float(kSteps));
     const float riseSpeed = lerp(34.0f, 66.0f, sizeT);
     const float nFreq = 1.0f / max(rad * 0.90f, 3.8f);
@@ -1271,8 +1271,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Strictly anchored to real HDR scene flame/spell cores (ZERO floating spheres around empty-air point lights!).
         float4 extFireVol = float4(0.0f, 0.0f, 0.0f, 1.0f);
         float4 extSpellVol = float4(0.0f, 0.0f, 0.0f, 1.0f);
-        if (mapScale > 0.5f && curZ < 950.0f && flags.y > 0u) {
-            extFireVol = ((flags.y > 0u && curZ < 4200.0f) ? evalVolumetricFirePlumes(eye, w, dist, curZ, px, false) : float4(0.0f, 0.0f, 0.0f, 1.0f)) /* v24FastFireGate */;
+        if (mapScale > 0.5f && curZ < 2400.0f && flags.y > 0u) {
+            extFireVol = evalVolumetricFirePlumes(eye, w, dist, curZ, px, false);
             float2 spellLensPx = 0.0f.xx;
             extSpellVol = evalVolumetricSpells3D(Lit, Depth, Lin, eye, w, dist, curZ, px, false, spellLensPx);
             if (dot(spellLensPx, spellLensPx) > 0.002f) {

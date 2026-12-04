@@ -157,16 +157,19 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
     if (flags.w == 35u) {
         if (d >= 0.99998f) { return float4(0.5f, 0.5f, 0.0f, 1.0f); }
         const int2 dMax35 = max(int2(dims.xy) - 1, int2(0, 0));
-        const float2 mvC35Raw = Motion.Load(ip);
-        const float2 mvC35 = (any(isnan(mvC35Raw)) || any(isinf(mvC35Raw))) ? 0.0f.xx : mvC35Raw;
+        const bool hasMv35 = (flags.x & FLAG_HAS_MOTION) != 0u;
+        const float2 mvC35Raw = hasMv35 ? Motion.Load(ip) : analyticCamMotionUv((floor(at.xy) + 0.5f) * dims.zw, worldAt(float2(p), d));
+        const float2 mvC35 = (any(isnan(mvC35Raw)) || any(isinf(mvC35Raw))) ? 0.0f.xx : clamp(mvC35Raw, -0.25f.xx, 0.25f.xx);
         float mvDiv35 = 0.0f;
-        [unroll] for (int dy35 = -1; dy35 <= 1; dy35++) {
-            [unroll] for (int dx35 = -1; dx35 <= 1; dx35++) {
-                if (dx35 == 0 && dy35 == 0) continue;
-                const int2 q35 = clamp(p + int2(dx35, dy35), int2(0, 0), dMax35);
-                const float2 mvQ35Raw = Motion.Load(int3(q35, 0));
-                const float2 mvQ35 = (any(isnan(mvQ35Raw)) || any(isinf(mvQ35Raw))) ? mvC35 : mvQ35Raw;
-                mvDiv35 = max(mvDiv35, length((mvQ35 - mvC35) * dims.xy));
+        if (hasMv35) {
+            [unroll] for (int dy35 = -1; dy35 <= 1; dy35++) {
+                [unroll] for (int dx35 = -1; dx35 <= 1; dx35++) {
+                    if (dx35 == 0 && dy35 == 0) continue;
+                    const int2 q35 = clamp(p + int2(dx35, dy35), int2(0, 0), dMax35);
+                    const float2 mvQ35Raw = Motion.Load(int3(q35, 0));
+                    const float2 mvQ35 = (any(isnan(mvQ35Raw)) || any(isinf(mvQ35Raw))) ? mvC35 : mvQ35Raw;
+                    mvDiv35 = max(mvDiv35, length((mvQ35 - mvC35) * dims.xy));
+                }
             }
         }
         return float4(
@@ -202,8 +205,10 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
     const bool isLod          = (base == 7u);
     const bool isWater        = (base == 9u);
 
-    const float2 mvCenterRaw = Motion.Load(ip);
-    const float2 mvCenter = (any(isnan(mvCenterRaw)) || any(isinf(mvCenterRaw))) ? 0.0f.xx : mvCenterRaw;
+    const bool hasLiveMv = (flags.x & FLAG_HAS_MOTION) != 0u;
+    const float2 uvC = (floor(at.xy) + 0.5f) * dims.zw;
+    const float2 mvCenterRaw = hasLiveMv ? Motion.Load(ip) : analyticCamMotionUv(uvC, pW);
+    const float2 mvCenter = (any(isnan(mvCenterRaw)) || any(isinf(mvCenterRaw))) ? 0.0f.xx : clamp(mvCenterRaw, -0.25f.xx, 0.25f.xx);
 
     // 3x3 Perceptual Karis-Tonemapped YCoCg neighborhood moments + coplanar same-depth bounds + luminance/motion-divergence scan:
     float3 m1 = 0.0f.xxx, m2 = 0.0f.xxx;
@@ -231,9 +236,11 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
             if (dx != 0 || dy != 0) {
                 const float3 nq = worldNormal(Normal.Load(iq));
                 minDotN = min(minDotN, dot(nC, nq));
-                const float2 mvqRaw = Motion.Load(iq);
-                const float2 mvq = (any(isnan(mvqRaw)) || any(isinf(mvqRaw))) ? mvCenter : mvqRaw;
-                mvDivPx = max(mvDivPx, length((mvq - mvCenter) * dims.xy));
+                if (hasLiveMv) {
+                    const float2 mvqRaw = Motion.Load(iq);
+                    const float2 mvq = (any(isnan(mvqRaw)) || any(isinf(mvqRaw))) ? mvCenter : clamp(mvqRaw, -0.25f.xx, 0.25f.xx);
+                    mvDivPx = max(mvDivPx, length((mvq - mvCenter) * dims.xy));
+                }
             }
             const float3 cq = sanitizeFiniteRgb(CurHdr.Load(iq).rgb);
             const float3 cqTm = tonemapKaris(cq);
@@ -327,8 +334,8 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
     const float3 giTap = max(GiBounce.Load(ip).rgb, 0.0f.xxx);
     const float giLum = dot(giTap, kLumaW);
 
-    const float2 mvBestRaw = Motion.Load(int3(bestVelPx, 0));
-    const float2 mvBest = (any(isnan(mvBestRaw)) || any(isinf(mvBestRaw))) ? mvCenter : mvBestRaw;
+    const float2 mvBestRaw = hasLiveMv ? Motion.Load(int3(bestVelPx, 0)) : mvCenter;
+    const float2 mvBest = (any(isnan(mvBestRaw)) || any(isinf(mvBestRaw))) ? mvCenter : clamp(mvBestRaw, -0.25f.xx, 0.25f.xx);
     // Wave 63 Anti-Halo Silhouette Velocity Guard:
     // If bestVelPx belongs to a closer foreground object across a depth silhouette, do NOT smear
     // the foreground actor's velocity vector onto the background pixel (that pulled dark foreground
@@ -395,8 +402,8 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
     // Wave 52 + Wave 63 Razor-Crisp Reactive-Mask YCoCg Ellipsoid Temporal Reconstruction:
     // Detects intense fire/ember spikes, specular water glints, falling snow/rain streaks & fast-moving foreground
     // silhouettes (3x3 luminance variance + motion-vector divergence) so dynamic FX & moving actors NEVER ghost!
-    const float2 uv = (floor(at.xy) + 0.5f) * dims.zw;
-    const float2 mvSafe = (any(isnan(mv)) || any(isinf(mv))) ? 0.0f.xx : mv;
+    const float2 uv = uvC;
+    const float2 mvSafe = (any(isnan(mv)) || any(isinf(mv))) ? 0.0f.xx : clamp(mv, -0.25f.xx, 0.25f.xx);
     // Wave 74: World-space coherent gust field + foliage phase-locked temporal MV compensation.
     // Aligns untracked wind-sway foliage history along the analytical gust phase derivative (clamped <= 1.25 px)
     // and drives gust-front reactivity so pine needles stay sharp under wind gusts & camera sweeps.
@@ -409,7 +416,8 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
         if (any(isnan(gustMvComp)) || any(isinf(gustMvComp))) { gustMvComp = 0.0f.xx; }
     }
     const float2 puv = uv + mvSafe + gustMvComp;
-    if (all(puv > 0.004f) && all(puv < 0.996f)) {
+    // Guard temporal reprojection until HistPrev has been populated (proj.z >= 2.0) to prevent reading uninitialized VRAM.
+    if (proj.z >= 1.5f && all(puv > 0.004f) && all(puv < 0.996f)) {
         // High-contrast reactive mask (0 on calm static scenery -> 1 on dynamic embers, water glints, precip & sword swings):
         const float depthDisocc  = smoothstep(max(z * 0.022f, 2.2f), max(z * 0.085f, 10.0f), maxDz);
         const float normalDisocc = smoothstep(0.18f, 0.52f, 1.0f - minDotN) * saturate(speedPx * 0.45f + mvDivPx * 0.85f);
@@ -496,8 +504,10 @@ float4 rawlss5_fs(float4 at : SV_Position) : SV_Target0 {
         const float2 stepUv8   = mvSafe + gustMvComp;
         const float2 puv2      = uv + stepUv8 * 2.0f;
         const float2 puv3      = uv + stepUv8 * 3.0f;
-        const bool ok2 = (camPosW.w > 0.05f) && all(puv2 > 0.004f) && all(puv2 < 0.996f);
-        const bool ok3 = (camPosW.w > 0.08f) && all(puv3 > 0.004f) && all(puv3 < 0.996f);
+        // Multi-frame 2x/3x linear extrapolation is only geometrically accurate during slow/static camera motion;
+        // gating on speedPx & frame warm-up prevents curved camera pans from stretching fireflies across frames.
+        const bool ok2 = (proj.z >= 2.5f) && (speedPx < 1.25f) && (mvDivPx < 0.35f) && all(puv2 > 0.004f) && all(puv2 < 0.996f);
+        const bool ok3 = (proj.z >= 3.5f) && (speedPx < 0.75f) && (mvDivPx < 0.25f) && all(puv3 > 0.004f) && all(puv3 < 0.996f);
         const float3 prev2Y = ok2 ? rgbToYCoCg(tonemapKaris(HistPrev2.SampleLevel(Lin, puv2, 0.0f).rgb)) : curY;
         const float3 prev3Y = ok3 ? rgbToYCoCg(tonemapKaris(HistPrev3.SampleLevel(Lin, puv3, 0.0f).rgb)) : curY;
         const float3 clipped2Y = ok2 ? clipYCoCgEllipse(min(silMinY, curY), max(silMaxY, curY), silMeanY, stdDev, gammaClip * 0.92f, prev2Y) : clipped1Y;

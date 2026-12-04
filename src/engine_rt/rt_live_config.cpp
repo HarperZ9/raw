@@ -184,6 +184,10 @@ std::string FormatDefaultLiveConfigIni(const LiveEngineConfig& inCfg) {
        << "[Physics]\n"
        << "; Enable/disable live post-Havok skeleton IK + 240Hz XPBD cloth/hair solver (0/1)\n"
        << "SkeletonXpbdEnabled=" << (c.skeletonXpbdEnabled ? 1 : 0) << "\n"
+       << "; Opt-in experimental BSFlattenedBoneTree full-skeleton override (0/1, default 0 preserves Havok)\n"
+       << "FbtExperimentalEnabled=" << (c.fbtExperimentalEnabled ? 1 : 0) << "\n"
+       << "; Opt-in additive pelvis/limb Euler IK overrides (0/1, default 0 preserves Havok gait)\n"
+       << "IkLimbOverrideEnabled=" << (c.ikLimbOverrideEnabled ? 1 : 0) << "\n"
        << "; Wind force multiplier for XPBD cloth & hair (0.0..3.0, default 1.0)\n"
        << "XpbdWindScale=" << fmtF(c.xpbdWindScale, 1) << "\n"
        << "; Enable/disable smooth critically-damped sprint/combat camera FOV breath (0/1)\n"
@@ -285,6 +289,8 @@ bool ParseLiveConfigIni(const std::string& iniText, LiveEngineConfig& outCfg) {
         }
         if (section.empty() || section == "physics") {
             if (key == "skeletonxpbdenabled" && ParseBoolVal(val, b))     cfg.skeletonXpbdEnabled = b;
+            else if (key == "fbtexperimentalenabled" && ParseBoolVal(val, b)) cfg.fbtExperimentalEnabled = b;
+            else if (key == "iklimboverrideenabled" && ParseBoolVal(val, b))  cfg.ikLimbOverrideEnabled = b;
             else if (key == "xpbdwindscale" && ParseFloatVal(val, f))     cfg.xpbdWindScale = f;
             else if (key == "fovbreathenabled" && ParseBoolVal(val, b))   cfg.fovBreathEnabled = b;
             else if (key == "fovbreathscale" && ParseFloatVal(val, f))    cfg.fovBreathScale = f;

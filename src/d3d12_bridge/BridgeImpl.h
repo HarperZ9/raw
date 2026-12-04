@@ -72,6 +72,7 @@ struct D3D12Bridge::Impl
     BridgeConfig cfg{};
     LogFn        log = nullptr;
     bool         ready = false;
+    bool         lastFrameHasMotion = false;
 
     // D3D11 (borrowed from the game, AddRef'd)
     ComPtr<ID3D11Device>         dev11;

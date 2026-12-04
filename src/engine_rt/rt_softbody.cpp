@@ -851,7 +851,8 @@ uint32_t StepSkeletonSubtree(void* rootNode,
     if (!IsCanonicalPtr(rootNode)) return 0;
 
     auto* root = static_cast<uint8_t*>(rootNode);
-    if (g_base && callEngineDownwardPass) {
+    // Keep Havok's native BSFlattenedBoneTree poses untouched by default (experimental FBT world rewrite is opt-in only).
+    if (GetLiveConfig().fbtExperimentalEnabled && g_base && callEngineDownwardPass) {
         if (uint8_t* fbt = FindActorFlattenedBoneTree(g_base, root, SehReadBytes)) {
             uint32_t fIk = 0, fXp = 0, fUpd = 0;
             {
@@ -916,11 +917,7 @@ uint32_t StepSkeletonSubtree(void* rootNode,
             ikEnt.lastFrame = g_frameCounter;
         }
         if (ikDelta.valid) {
-#ifndef RAW_SIM_PURE_TEST
-            const RawAnimSample cPose = RawAnimGraph::Instance().CurrentSample();
-#else
-            struct { float pelvisDz=0, spinePitchRad=0, spineYawRad=0, spineRollRad=0, rightArmPitchRad=0, leftArmPitchRad=0, stanceKneeRad=0; } cPose{};
-#endif
+            const bool allowLimbOverride = GetLiveConfig().ikLimbOverrideEnabled;
             for (uint32_t i = 0; i < boneCount; ++i) {
                 if (!bones[i].isIk) continue;
                 uint8_t* bn = bones[i].node;
@@ -946,72 +943,53 @@ uint32_t StepSkeletonSubtree(void* rootNode,
                 bool touched = false;
                 switch (bones[i].ikRole) {
                 case HumanoidBoneRole::Pelvis:
-                    if (std::fabs(ikDelta.pelvisDeltaZ + cPose.pelvisDz * 0.45f) > 1.0e-4f) {
-                        locT[2] += ikDelta.pelvisDeltaZ + cPose.pelvisDz * 0.45f;
+                    if (allowLimbOverride && std::fabs(ikDelta.pelvisDeltaZ) > 1.0e-4f) {
+                        locT[2] += ikDelta.pelvisDeltaZ;
                         touched = true;
                     }
                     break;
                 case HumanoidBoneRole::Spine0:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[0] + cPose.spinePitchRad * 0.35f, ikDelta.spineBankRollRad * 0.40f + cPose.spineRollRad * 0.35f, ikDelta.spineYawRad[0] + cPose.spineYawRad * 0.35f);
-                    touched = true;
+                    if (allowLimbOverride) {
+                        ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[0], ikDelta.spineBankRollRad * 0.40f, ikDelta.spineYawRad[0]);
+                        touched = true;
+                    }
                     break;
                 case HumanoidBoneRole::Spine1:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[1] + cPose.spinePitchRad * 0.45f, ikDelta.spineBankRollRad * 0.35f + cPose.spineRollRad * 0.40f, ikDelta.spineYawRad[1] + cPose.spineYawRad * 0.45f);
-                    touched = true;
+                    if (allowLimbOverride) {
+                        ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[1], ikDelta.spineBankRollRad * 0.35f, ikDelta.spineYawRad[1]);
+                        touched = true;
+                    }
                     break;
                 case HumanoidBoneRole::Spine2:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[2] + ikDelta.chestBreathLiftZ * 0.045f,
-                                                 ikDelta.spineBankRollRad * 0.25f, ikDelta.spineYawRad[2]);
-                    locT[1] += ikDelta.chestBreathLiftZ * 0.35f;
+                    // Gentle, Havok-faithful chest breathing lift only (zero twist on combat/idle animations).
+                    locT[1] += ikDelta.chestBreathLiftZ * 0.25f;
                     touched = true;
                     break;
                 case HumanoidBoneRole::Neck:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[2] * 0.6f, 0.0f, ikDelta.spineYawRad[2] * 0.6f);
+                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[2] * 0.35f, 0.0f, ikDelta.spineYawRad[2] * 0.35f);
                     touched = true;
                     break;
                 case HumanoidBoneRole::Head:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[3], -ikDelta.spineBankRollRad * 0.35f, ikDelta.spineYawRad[3]);
+                    ComposeAdditiveLocalRotation(locR, ikDelta.spinePitchRad[3] * 0.50f, -ikDelta.spineBankRollRad * 0.20f, ikDelta.spineYawRad[3] * 0.50f);
                     touched = true;
                     break;
                 case HumanoidBoneRole::LeftThigh:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.leftThighPitchRad, 0.0f, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.leftThighPitchRad, 0.0f, 0.0f); touched = true; }
                     break;
                 case HumanoidBoneRole::LeftCalf:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.leftCalfPitchRad, 0.0f, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.leftCalfPitchRad, 0.0f, 0.0f); touched = true; }
                     break;
                 case HumanoidBoneRole::LeftFoot:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.leftAnklePitchRad, ikDelta.leftAnkleRollRad, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.leftAnklePitchRad, ikDelta.leftAnkleRollRad, 0.0f); touched = true; }
                     break;
                 case HumanoidBoneRole::RightThigh:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.rightThighPitchRad, 0.0f, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.rightThighPitchRad, 0.0f, 0.0f); touched = true; }
                     break;
                 case HumanoidBoneRole::RightCalf:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.rightCalfPitchRad, 0.0f, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.rightCalfPitchRad, 0.0f, 0.0f); touched = true; }
                     break;
                 case HumanoidBoneRole::RightFoot:
-                    ComposeAdditiveLocalRotation(locR, ikDelta.rightAnklePitchRad, ikDelta.rightAnkleRollRad, 0.0f);
-                    touched = true;
-                    break;
-                case HumanoidBoneRole::LeftUpperArm:
-                    ComposeAdditiveLocalRotation(locR, cPose.leftArmPitchRad * 0.55f, 0.0f, 0.0f);
-                    touched = true;
-                    break;
-                case HumanoidBoneRole::LeftForearm:
-                    ComposeAdditiveLocalRotation(locR, cPose.leftArmPitchRad * 0.75f, 0.0f, 0.0f);
-                    touched = true;
-                    break;
-                case HumanoidBoneRole::RightUpperArm:
-                    ComposeAdditiveLocalRotation(locR, cPose.rightArmPitchRad * 0.60f, 0.0f, 0.0f);
-                    touched = true;
-                    break;
-                case HumanoidBoneRole::RightForearm:
-                    ComposeAdditiveLocalRotation(locR, cPose.rightArmPitchRad * 0.80f, 0.0f, 0.0f);
-                    touched = true;
+                    if (allowLimbOverride) { ComposeAdditiveLocalRotation(locR, ikDelta.rightAnklePitchRad, ikDelta.rightAnkleRollRad, 0.0f); touched = true; }
                     break;
                 default:
                     break;

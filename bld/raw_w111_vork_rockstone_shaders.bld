@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+// Wave 111 Pure BuildLang Structured Multi-Backend GPU Shader Library
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL 3.1
+// Flagship: Skyrim RAW DX12 (Superframe Engine)
+// Pure f32 single-exit structured kernels for Rockstone procedural granite/limestone
+// analytical thin-edge translucency, OpenPBR wet darkening + clearcoat, grazing
+// first-light forest Mie crepuscular shafts + glass veil, and anti-aliased wireframe.
+
+pub fn raw_w111_limestone_fake_sss(ndotl: f32, vdotl_back: f32, thickness: f32, albedo: f32) -> f32 {
+    let wrap: f32 = clamp((ndotl + 0.35f32) / 1.35f32, 0.0f32, 1.0f32);
+    let thick: f32 = clamp(thickness, 0.02f32, 2.0f32);
+    let atten: f32 = 1.0f32 / (1.0f32 + 2.5f32 * thick + 1.5f32 * thick * thick);
+    let back_lobe: f32 = clamp(vdotl_back, 0.0f32, 1.0f32);
+    let back_glow: f32 = 0.28f32 * atten * back_lobe * back_lobe;
+    return clamp(albedo * (wrap + back_glow), 0.0f32, 1.0f32);
+}
+
+pub fn raw_w111_granite_mineral_albedo(cell_id: f32, edge_dist: f32, micro_grain: f32) -> f32 {
+    let c: f32 = clamp(cell_id, 0.0f32, 1.0f32);
+    let feldspar_w: f32 = clamp((0.50f32 - c) * 20.0f32, 0.0f32, 1.0f32);
+    let biotite_w: f32 = clamp((c - 0.80f32) * 20.0f32, 0.0f32, 1.0f32);
+    let quartz_w: f32 = clamp(1.0f32 - feldspar_w - biotite_w, 0.0f32, 1.0f32);
+    let base: f32 = feldspar_w * 0.68f32 + quartz_w * 0.82f32 + biotite_w * 0.14f32;
+    let crack: f32 = clamp(edge_dist * 6.0f32, 0.55f32, 1.0f32);
+    return clamp(base * crack + 0.04f32 * (micro_grain - 0.5f32), 0.04f32, 0.95f32);
+}
+
+pub fn raw_w111_openpbr_wet_albedo(dry_albedo: f32, wetness: f32, porosity: f32) -> f32 {
+    let a: f32 = clamp(dry_albedo, 0.01f32, 0.99f32);
+    let w: f32 = clamp(wetness * porosity, 0.0f32, 1.0f32);
+    let darkened: f32 = a * (0.45f32 + 0.55f32 * a);
+    return clamp(a * (1.0f32 - w) + darkened * w, 0.01f32, a);
+}
+
+pub fn raw_w111_firstlight_shaft_veil(cos_theta: f32, ridge_occ: f32, opt_depth: f32, veil_gain: f32) -> f32 {
+    let g: f32 = 0.78f32;
+    let denom: f32 = clamp(1.0f32 + g * g - 2.0f32 * g * clamp(cos_theta, -1.0f32, 1.0f32), 0.04f32, 4.0f32);
+    let hg: f32 = (1.0f32 - g * g) / (denom * sqrt(denom));
+    let tau: f32 = clamp(opt_depth, 0.0f32, 8.0f32);
+    let trans: f32 = 1.0f32 / (1.0f32 + tau + 0.5f32 * tau * tau);
+    let shaft: f32 = clamp(ridge_occ, 0.0f32, 1.0f32) * hg * (1.0f32 - trans);
+    return clamp(shaft * (1.0f32 + clamp(veil_gain, 0.0f32, 0.5f32)), 0.0f32, 4.0f32);
+}
+
+pub fn raw_w111_vork_wireframe_aa(bary_min: f32, edge_width: f32) -> f32 {
+    let w: f32 = clamp(edge_width, 0.002f32, 0.15f32);
+    let t: f32 = clamp(bary_min / w, 0.0f32, 1.0f32);
+    let smooth: f32 = t * t * (3.0f32 - 2.0f32 * t);
+    return 1.0f32 - smooth;
+}

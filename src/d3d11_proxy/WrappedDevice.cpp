@@ -647,7 +647,7 @@ HRESULT STDMETHODCALLTYPE WrappedDevice::CreateSamplerState(
             D3D11_SAMPLER_DESC up = *pSamplerDesc;
             up.Filter = D3D11_FILTER_ANISOTROPIC;
             up.MaxAnisotropy = 16u;
-            up.MipLODBias = (up.MipLODBias > -0.35f) ? -0.35f : up.MipLODBias;
+            up.MipLODBias = (up.MipLODBias > -0.70f) ? -0.70f : up.MipLODBias;
             return m_real->CreateSamplerState(&up, ppSamplerState);
         }
     }

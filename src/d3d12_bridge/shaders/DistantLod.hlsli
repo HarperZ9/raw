@@ -224,10 +224,10 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // True linear HDR distant LOD output (removes 2011 double knee3() crush and duplicate fog; LightFog.hlsl applies unified Hillaire aerial perspective).
     float3 outCol = albedo * (direct + max(amb, 0.0f.xxx));
 
-    // AAAA Distant Red Mountain Volcano Lava Flow Solver (Solstheim / Raven Rock, wpLod.x > 115,000u):
+    // AAAA Distant Red Mountain Volcano Lava Flow Solver (Solstheim / Raven Rock only via FLAG_SOLSTHEIM):
     // Evaluates downhill-advected Stefan-Boltzmann Planck blackbody magma fissures (1150K..2050K) across
-    // steep basalt volcanic flanks visible from Raven Rock and the Solstheim coastline!
-    if (sunColour.w > 0.5f && wpLod.x > 115000.0f && wpLod.z > 2400.0f && rawNz < 0.82f && zDist > 6000.0f) {
+    // steep basalt volcanic flanks visible from Raven Rock and the Solstheim coastline.
+    if ((flags.x & FLAG_SOLSTHEIM) != 0u && sunColour.w > 0.5f && wpLod.z > 2400.0f && rawNz < 0.82f && zDist > 6000.0f) {
         const float simTl = (physWorld[0].x > 1.0e-4f) ? physWorld[0].x : camPosW.w;
         const float volcElev = smoothstep(2400.0f, 5200.0f, wpLod.z);
         const float basaltDark = 1.0f - smoothstep(0.18f, 0.42f, dot(albedo, float3(0.2126f, 0.7152f, 0.0722f)));

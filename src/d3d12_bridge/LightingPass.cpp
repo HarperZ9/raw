@@ -85,7 +85,7 @@ struct LightUniform
 static_assert(sizeof(LightUniform) == 40 * 16 + 2 * kMaxSceneLights * 16 + kClusterCount * 16 + 32 * 16 + 176 + 512, "layout of cbuffer P");
 static_assert(sizeof(LightUniform) <= 65536, "one constant buffer view");
 
-constexpr uint32_t kMatch = 1, kSoft = 2, kGgx = 4, kFog = 8, kContact = 16, kAo = 32, kCascades = 64, kSurface = 128, kShadows = 256, kFogReplaces = 512, kRt = 1024, kSky = 2048, kBounce = 4096, kReflect = 8192, kBounceIn = 16384, kClouds = 32768, kRest = 65536, kDistantLod = 131072, kEnvMap = 262144, kCharLight = 524288, kUnderwater = 1048576, kHasMotion = 2097152;
+constexpr uint32_t kMatch = 1, kSoft = 2, kGgx = 4, kFog = 8, kContact = 16, kAo = 32, kCascades = 64, kSurface = 128, kShadows = 256, kFogReplaces = 512, kRt = 1024, kSky = 2048, kBounce = 4096, kReflect = 8192, kBounceIn = 16384, kClouds = 32768, kRest = 65536, kDistantLod = 131072, kEnvMap = 262144, kCharLight = 524288, kUnderwater = 1048576, kHasMotion = 2097152, kSolstheim = 4194304;
 constexpr RasterBinding U = RasterBinding::Uniform, T = RasterBinding::Texture, Sm = RasterBinding::Sampler, St = RasterBinding::StorageRead;
 constexpr RasterBinding kLightLayout[18] = {U, T, T, T, T, T, T, T, T, T, T, T, T, T, T, T, Sm, St};
 constexpr RasterBinding kWorldSimLayout[3] = {U, T, Sm};
@@ -627,6 +627,11 @@ private:
         const bool hasActiveSun = s.hasSun && ((s.sunColour[0] + s.sunColour[1] + s.sunColour[2]) > 0.015f);
         const bool interior = s.hasEngineCell ? s.isInterior : (!hasActiveSun && ((f & kShadows) == 0u));
         if (interior && (f & kBounce) && t.rtBounceInterior > 0.0f) f |= kBounceIn;
+        // Authoritative DLC2SolstheimWorld check (lower 24 bits 0x000800, never Tamriel 0x3C):
+        // Prevents Solstheim Red Mountain volcanic lava/plume shaders from ever firing on Windhelm mountains!
+        const bool isSolstheimWorld = !interior && s.worldspaceFormId != 0x0000003Cu &&
+                                      ((s.worldspaceFormId & 0x00FFFFFFu) == 0x000800u);
+        if (isSolstheimWorld) f |= kSolstheim;
         const int clampedTier = std::clamp(t.hwTier, 0, 4);
         f |= (static_cast<uint32_t>(clampedTier) << 24u);
         // Live Family 380 Strongly Convex Quadratic Program (KKT water-filling) GPU frame-budget allocation:

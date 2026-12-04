@@ -36,6 +36,14 @@ struct TacticalOrder {
     bool         attackToken = false;
 };
 
+enum class InjuryZone : uint8_t {
+    None  = 0,
+    Head  = 1,
+    Torso = 2,
+    Arm   = 3,
+    Leg   = 4,
+};
+
 struct CombatActorState {
     float poiseCurrent     = 100.0f;
     float poiseMax         = 100.0f;
@@ -48,24 +56,33 @@ struct CombatActorState {
     float staggerSec       = 0.0f;
     float hitStopSec       = 0.0f;
     bool  blockHeld        = false;
+    float headTrauma01     = 0.0f;
+    float armInjury01      = 0.0f;
+    float legInjury01      = 0.0f;
+    float riposteWindowSec = 0.0f;
 };
 
 struct IncomingHit {
-    float hpDamage      = 0.0f;
-    float poiseDamage   = 0.0f;
-    bool  isHeavy       = false;
-    bool  isUnblockable = false;
+    float      hpDamage      = 0.0f;
+    float      poiseDamage   = 0.0f;
+    bool       isHeavy       = false;
+    bool       isUnblockable = false;
+    InjuryZone hitZone       = InjuryZone::Torso;
+    float      weaponMassKg  = 1.45f;
 };
 
 struct HitResolution {
-    bool  perfectParry    = false;
-    bool  dodgedIFrame    = false;
-    bool  blocked         = false;
-    bool  defenderStagger = false;
-    bool  attackerStagger = false;
-    float appliedHpDamage = 0.0f;
-    float appliedStamina  = 0.0f;
-    float hitStopMs       = 0.0f;
+    bool       perfectParry      = false;
+    bool       dodgedIFrame      = false;
+    bool       blocked           = false;
+    bool       defenderStagger   = false;
+    bool       attackerStagger   = false;
+    float      appliedHpDamage   = 0.0f;
+    float      appliedStamina    = 0.0f;
+    float      hitStopMs         = 0.0f;
+    float      riposteMultiplier = 1.0f;
+    InjuryZone inflictedInjury   = InjuryZone::None;
+    float      injurySeverity    = 0.0f;
 };
 
 enum class WorldNpcDirective : uint8_t {
@@ -131,6 +148,42 @@ struct PhysicsSubstepPlan {
     bool     spikeClamped   = false;
 };
 PhysicsSubstepPlan ComputePhysicsSubstep(float rawFrameDtSec);
+
+// Cell-entry Havok step governor (prevents >60 FPS clutter explosions on cell transitions & >160ms hitches):
+constexpr uint32_t kCellStabilizeFrames = 120u;
+constexpr double   kMinHavokDt          = 1.0 / 360.0;  // 0.002778s (360 FPS floor)
+constexpr double   kMaxHavokDt          = 1.0 / 60.0;   // 0.016667s strict 60 Hz ceiling
+constexpr double   kStabilizeMaxDt      = 1.0 / 120.0;  // 0.008333s cell-entry / post-load stabilization cap
+
+inline void ComputeHavokPhysicsStep(double rawDt, double& emaDt, uint32_t& stabilizeFrames,
+                                    float& outMaxTime, float& outMaxTimeComplex,
+                                    uint32_t& outMaxSteps, uint32_t& outMaxStepsComplex) {
+    if (rawDt > 0.16) {
+        stabilizeFrames = kCellStabilizeFrames;
+        emaDt = kStabilizeMaxDt;
+    } else if (rawDt > 0.0004) {
+        const double clampedDt = rawDt < kMinHavokDt ? kMinHavokDt : (rawDt > kMaxHavokDt ? kMaxHavokDt : rawDt);
+        const double alpha = (clampedDt < emaDt) ? 0.55 : 0.15;
+        emaDt = emaDt * (1.0 - alpha) + clampedDt * alpha;
+    }
+    if (emaDt < kMinHavokDt) emaDt = kMinHavokDt;
+    if (emaDt > kMaxHavokDt) emaDt = kMaxHavokDt;
+    if (stabilizeFrames > 0u) {
+        --stabilizeFrames;
+        const double mt = emaDt < kStabilizeMaxDt ? emaDt : kStabilizeMaxDt;
+        outMaxTime = static_cast<float>(mt);
+        const double mtc = mt * 1.5;
+        outMaxTimeComplex = static_cast<float>(mtc > kMaxHavokDt ? kMaxHavokDt : mtc);
+        outMaxSteps = 1u;
+        outMaxStepsComplex = 1u;
+        return;
+    }
+    outMaxTime = static_cast<float>(emaDt);
+    const double mtc = emaDt * 1.5;
+    outMaxTimeComplex = static_cast<float>(mtc < 0.005556 ? 0.005556 : (mtc > 0.025 ? 0.025 : mtc));
+    outMaxSteps = 4u;
+    outMaxStepsComplex = 4u;
+}
 
 // Environmental Thermal Exposure & Survival Simulation (replaces Frostfall + Wet & Cold natively at 0.001 ms):
 struct ThermalExposureState {

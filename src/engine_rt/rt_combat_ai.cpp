@@ -78,7 +78,14 @@ std::vector<TacticalOrder> CoordinateSquadTactics(const float targetPos[3],
             ord.aggression = 0.72f;
             ++rangedSlot;
         } else {
-            if (meleeSlot == 0u) {
+            // Injured / critical-HP melee fighters yield Vanguard to healthier allies and hold a cautious outer arc.
+            if (ag.hpFrac < 0.30f && meleeSlot > 0u) {
+                ord.role = (meleeSlot & 1u) ? TacticalRole::FlankerLeft : TacticalRole::FlankerRight;
+                const float sign = (meleeSlot & 1u) ? -1.0f : 1.0f;
+                ord.desiredPos[0] = targetPos[0] + rx * (sign * 210.0f) - fx * 140.0f;
+                ord.desiredPos[1] = targetPos[1] + ry * (sign * 210.0f) - fy * 140.0f;
+                ord.aggression = 0.35f;
+            } else if (meleeSlot == 0u) {
                 ord.role = TacticalRole::Vanguard;
                 ord.desiredPos[0] = targetPos[0] + fx * 115.0f;
                 ord.desiredPos[1] = targetPos[1] + fy * 115.0f;
@@ -86,15 +93,15 @@ std::vector<TacticalOrder> CoordinateSquadTactics(const float targetPos[3],
             } else if ((meleeSlot & 1u) == 1u) {
                 ord.role = TacticalRole::FlankerLeft;
                 const float ring = 135.0f + float((meleeSlot - 1u) / 2u) * 45.0f;
-                ord.desiredPos[0] = targetPos[0] - rx * ring - fx * 45.0f;
-                ord.desiredPos[1] = targetPos[1] - ry * ring - fy * 45.0f;
-                ord.aggression = 0.78f;
+                ord.desiredPos[0] = targetPos[0] - rx * ring - fx * 58.0f;
+                ord.desiredPos[1] = targetPos[1] - ry * ring - fy * 58.0f;
+                ord.aggression = 0.80f;
             } else {
                 ord.role = TacticalRole::FlankerRight;
                 const float ring = 135.0f + float((meleeSlot - 1u) / 2u) * 45.0f;
-                ord.desiredPos[0] = targetPos[0] + rx * ring - fx * 45.0f;
-                ord.desiredPos[1] = targetPos[1] + ry * ring - fy * 45.0f;
-                ord.aggression = 0.78f;
+                ord.desiredPos[0] = targetPos[0] + rx * ring - fx * 58.0f;
+                ord.desiredPos[1] = targetPos[1] + ry * ring - fy * 58.0f;
+                ord.aggression = 0.80f;
             }
             if (tokensIssued < maxSimultaneousAttackers && ag.hpFrac > 0.15f) {
                 ord.attackToken = true;
@@ -114,6 +121,7 @@ void StepCombatTimers(CombatActorState& st, bool blockHeldNow, bool blockEdgeNow
     st.dodgeIFrameSec   = std::max(0.0f, st.dodgeIFrameSec - dt);
     st.dodgeCooldownSec = std::max(0.0f, st.dodgeCooldownSec - dt);
     st.poiseRegenDelay  = std::max(0.0f, st.poiseRegenDelay - dt);
+    st.riposteWindowSec = std::max(0.0f, st.riposteWindowSec - dt);
 
     // Precision block timer starts at 0.0 on rising block edge and increments while held
     if (blockEdgeNow) {
@@ -127,19 +135,25 @@ void StepCombatTimers(CombatActorState& st, bool blockHeldNow, bool blockEdgeNow
         st.blockElapsedSec = 10.0f;
     }
 
-    // Stamina-gated directional dodge-step (240 ms invulnerability window, 22 stamina cost)
-    if (dodgeEdgeNow && st.staggerSec <= 0.0f && st.dodgeCooldownSec <= 0.0f && st.stamina >= 22.0f) {
-        st.stamina -= 22.0f;
+    // Stamina-gated directional dodge-step (240 ms invulnerability window, leg injury extends recovery)
+    const float dodgeStaminaCost = 22.0f * (1.0f + 0.30f * std::clamp(st.legInjury01, 0.0f, 1.0f));
+    if (dodgeEdgeNow && st.staggerSec <= 0.0f && st.dodgeCooldownSec <= 0.0f && st.stamina >= dodgeStaminaCost) {
+        st.stamina -= dodgeStaminaCost;
         st.dodgeIFrameSec = 0.24f;
-        st.dodgeCooldownSec = 0.55f;
+        st.dodgeCooldownSec = 0.55f * (1.0f + 0.45f * std::clamp(st.legInjury01, 0.0f, 1.0f));
     }
 
-    // Smooth stamina & poise recovery outside hit-stop/stagger
+    // Smooth stamina, poise & gradual anatomical injury recovery outside stagger
     if (st.staggerSec <= 0.0f) {
-        st.stamina = std::min(st.staminaMax, st.stamina + (st.blockHeld ? 8.0f : 24.0f) * dt);
+        const float legStamFactor = 1.0f - 0.35f * std::clamp(st.legInjury01, 0.0f, 1.0f);
+        const float headPoiseFactor = 1.0f - 0.45f * std::clamp(st.headTrauma01, 0.0f, 1.0f);
+        st.stamina = std::min(st.staminaMax, st.stamina + (st.blockHeld ? 8.0f : 24.0f) * legStamFactor * dt);
         if (st.poiseRegenDelay <= 0.0f) {
-            st.poiseCurrent = std::min(st.poiseMax, st.poiseCurrent + 30.0f * dt);
+            st.poiseCurrent = std::min(st.poiseMax, st.poiseCurrent + 30.0f * headPoiseFactor * dt);
         }
+        st.headTrauma01 = std::max(0.0f, st.headTrauma01 - 0.025f * dt);
+        st.armInjury01  = std::max(0.0f, st.armInjury01 - 0.025f * dt);
+        st.legInjury01  = std::max(0.0f, st.legInjury01 - 0.025f * dt);
     }
 }
 
@@ -152,26 +166,32 @@ HitResolution ResolveCombatHit(CombatActorState& defender, CombatActorState& att
         return res;
     }
 
-    // 2. Precision Timed Parry (within parryWindowMs of raising guard)
+    const float massScale = std::clamp(std::isfinite(hit.weaponMassKg) ? (hit.weaponMassKg / 1.45f) : 1.0f, 0.65f, 2.25f);
+    const float armPenalty = 1.0f - 0.30f * std::clamp(attacker.armInjury01, 0.0f, 1.0f);
+    const float effPoiseDmg = std::max(0.0f, hit.poiseDamage * massScale * armPenalty);
+
+    // 2. Precision Timed Parry (within parryWindowMs of raising guard) -> opens weighted riposte window
     const float parryWindowSec = std::clamp(parryWindowMs, 60.0f, 350.0f) * 0.001f;
     if (!hit.isUnblockable && defender.blockHeld && defender.blockElapsedSec <= parryWindowSec && defender.staggerSec <= 0.0f) {
         res.perfectParry = true;
         res.attackerStagger = true;
         res.hitStopMs = hitStopBaseMs * 1.35f;
         attacker.poiseCurrent = 0.0f;
-        attacker.staggerSec = 1.40f;
+        attacker.staggerSec = 1.40f * std::clamp(0.85f + 0.15f * massScale, 0.85f, 1.30f);
         attacker.hitStopSec = res.hitStopMs * 0.001f;
         defender.hitStopSec = res.hitStopMs * 0.001f;
+        defender.riposteWindowSec = 1.45f;
+        defender.stamina = std::min(defender.staminaMax, defender.stamina + 14.0f);
         return res;
     }
 
-    // 3. Standard Guard Block (absorbs 80% HP damage at stamina + reduced poise cost)
+    // 3. Standard Guard Block (absorbs 80% HP damage at weapon-mass-weighted stamina + poise cost)
     if (!hit.isUnblockable && defender.blockHeld && defender.stamina > 5.0f && defender.staggerSec <= 0.0f) {
         res.blocked = true;
-        res.appliedHpDamage = hit.hpDamage * 0.20f;
-        res.appliedStamina = std::min(defender.stamina, hit.poiseDamage * 0.55f);
+        res.appliedHpDamage = hit.hpDamage * 0.20f * armPenalty;
+        res.appliedStamina = std::min(defender.stamina, effPoiseDmg * 0.55f);
         defender.stamina = std::max(0.0f, defender.stamina - res.appliedStamina);
-        defender.poiseCurrent = std::max(0.0f, defender.poiseCurrent - hit.poiseDamage * 0.40f);
+        defender.poiseCurrent = std::max(0.0f, defender.poiseCurrent - effPoiseDmg * 0.40f);
         defender.poiseRegenDelay = 2.0f;
         res.hitStopMs = hitStopBaseMs * 0.65f;
         if (defender.poiseCurrent <= 0.0f || defender.stamina <= 0.0f) {
@@ -181,14 +201,43 @@ HitResolution ResolveCombatHit(CombatActorState& defender, CombatActorState& att
         return res;
     }
 
-    // 4. Clean Unblocked Hit (full HP & poise damage + melee hit-stop)
-    res.appliedHpDamage = hit.hpDamage;
-    defender.poiseCurrent = std::max(0.0f, defender.poiseCurrent - hit.poiseDamage);
+    // 4. Clean Unblocked Hit (weighted mass momentum, riposte counter multiplier & anatomical injury debuff)
+    if (attacker.riposteWindowSec > 0.0f) {
+        res.riposteMultiplier = 1.80f;
+        attacker.riposteWindowSec = 0.0f;
+    }
+    res.appliedHpDamage = hit.hpDamage * armPenalty * res.riposteMultiplier;
+    const float appliedPoise = effPoiseDmg * res.riposteMultiplier;
+    defender.poiseCurrent = std::max(0.0f, defender.poiseCurrent - appliedPoise);
     defender.poiseRegenDelay = 2.2f;
-    res.hitStopMs = hit.isHeavy ? (hitStopBaseMs * 1.25f) : hitStopBaseMs;
+    res.hitStopMs = (hit.isHeavy || res.riposteMultiplier > 1.1f) ? (hitStopBaseMs * 1.28f) : hitStopBaseMs;
+
+    // Inflict anatomical injury when a heavy/weighted strike exceeds 22% of defender max poise
+    if (hit.hitZone != InjuryZone::None && (hit.isHeavy || appliedPoise >= defender.poiseMax * 0.22f)) {
+        const float sev = std::clamp((appliedPoise / std::max(defender.poiseMax, 1.0f)) * 0.85f, 0.12f, 0.65f);
+        res.inflictedInjury = hit.hitZone;
+        res.injurySeverity = sev;
+        switch (hit.hitZone) {
+        case InjuryZone::Head:
+            defender.headTrauma01 = std::min(1.0f, defender.headTrauma01 + sev);
+            break;
+        case InjuryZone::Arm:
+            defender.armInjury01 = std::min(1.0f, defender.armInjury01 + sev);
+            break;
+        case InjuryZone::Leg:
+            defender.legInjury01 = std::min(1.0f, defender.legInjury01 + sev);
+            break;
+        case InjuryZone::Torso:
+        default:
+            defender.stamina = std::max(0.0f, defender.stamina - sev * 28.0f);
+            break;
+        }
+    }
+
     if (defender.poiseCurrent <= 0.0f) {
         res.defenderStagger = true;
-        defender.staggerSec = hit.isHeavy ? 1.35f : 0.90f;
+        const float headExtra = 1.0f + 0.35f * std::clamp(defender.headTrauma01, 0.0f, 1.0f);
+        defender.staggerSec = (hit.isHeavy ? 1.35f : 0.90f) * headExtra;
         defender.poiseCurrent = defender.poiseMax;  // reset after stagger break
     }
     return res;

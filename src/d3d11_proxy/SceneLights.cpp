@@ -267,7 +267,7 @@ void AddEngineLights(SceneLighting& f)
     // 2) Smooths 3D world position (10u deadband kills 60Hz LIGH FLICKER XYZ shadow strobe) + calm 0.08 color/radius EMA.
     // 3) Holds frustum-culled stationary lights for 180 frames (3s) at full brightness + 60-frame smooth fade-out so
     //    indoor window/hearth/brazier lights NEVER pop or pump when turning the camera!
-    struct SmoothLight { float wpos[3]; float col[3]; float radius; int shadowCh; uint32_t age; };
+    struct SmoothLight { float wpos[3]; float col[3]; float radius; int shadowCh; uint32_t flags; uint32_t age; };
     static std::vector<SmoothLight> g_smooth;
     static float g_prevAdj[3] = {};
     static bool g_prevInit = false;
@@ -282,7 +282,7 @@ void AddEngineLights(SceneLighting& f)
     g_prevInit = true;
     if (f.hasEngineCell) g_prevInt = f.isInterior;
     for (auto& sl : g_smooth) ++sl.age;
-    auto smoothLight = [&](float wpos[3], float col[3], float& radius, int shadowCh) {
+    auto smoothLight = [&](float wpos[3], float col[3], float& radius, int shadowCh, uint32_t& lflags) {
         int hit = -1;
         float bestD2 = 44.0f * 44.0f;
         for (size_t i = 0; i < g_smooth.size(); ++i) {
@@ -304,12 +304,15 @@ void AddEngineLights(SceneLighting& f)
             sl.radius = sl.radius + (radius - sl.radius) * 0.06f;
             radius = sl.radius;
             if (shadowCh >= 0) sl.shadowCh = shadowCh;
+            sl.flags |= lflags;
+            lflags = sl.flags;
             sl.age = 0;
         } else if (g_smooth.size() < 256) {
             SmoothLight sl{};
             for (int c = 0; c < 3; ++c) { sl.wpos[c] = wpos[c]; sl.col[c] = col[c] * 0.85f; col[c] = sl.col[c]; }
             sl.radius = radius;
             sl.shadowCh = shadowCh;
+            sl.flags = lflags;
             sl.age = 0;
             g_smooth.push_back(sl);
         }
@@ -351,11 +354,13 @@ void AddEngineLights(SceneLighting& f)
         float wpos[3] = { e[k].pos[0], e[k].pos[1], e[k].pos[2] };
         float col[3] = { e[k].color[0] * 1.85f, e[k].color[1] * 1.85f, e[k].color[2] * 1.85f };
         float rad = e[k].radius;
-        smoothLight(wpos, col, rad, shadowCh);
+        uint32_t lflags = e[k].flags;
+        smoothLight(wpos, col, rad, shadowCh, lflags);
         for (int c = 0; c < 3; ++c) { l.position[c] = wpos[c] - f.posAdjust[c]; l.colour[c] = col[c]; }
         l.radius = rad;
         l.shadowChannel = shadowCh;
         l.draws = draws;
+        l.flags = lflags;
         ++g_es.added;
     }
     // Unify lighting source: when authoritative ShadowSceneNode engine lights are active (candCount > 0),
@@ -366,8 +371,10 @@ void AddEngineLights(SceneLighting& f)
             SceneLight& l = f.lights[f.lightCount++];
             l = decodedCopy[j];
             float wp[3] = { l.position[0] + f.posAdjust[0], l.position[1] + f.posAdjust[1], l.position[2] + f.posAdjust[2] };
-            smoothLight(wp, l.colour, l.radius, l.shadowChannel);
+            uint32_t lflags = l.flags;
+            smoothLight(wp, l.colour, l.radius, l.shadowChannel, lflags);
             for (int c = 0; c < 3; ++c) l.position[c] = wp[c] - f.posAdjust[c];
+            l.flags = lflags;
         }
     }
     // Wave 33 Zero-Flicker Frustum-Cull Persistence: hold stationary interior/nearby lights for 180 frames (3.0s)
@@ -383,6 +390,7 @@ void AddEngineLights(SceneLighting& f)
                 l.radius = sl.radius;
                 l.shadowChannel = sl.shadowCh;
                 l.draws = 0;
+                l.flags = sl.flags;
             }
         }
     }
@@ -558,6 +566,7 @@ void SceneLights_SetCamera(ID3D11DeviceContext* real)
         s.frame.menuPaused = ec.menuPaused != 0;
         s.frame.waterHeight = ec.waterHeight;
         s.frame.camStateId = ec.camStateId;
+        s.frame.worldspaceFormId = ec.worldId;
         if (s.frame.posAdjust[0] == 0.0f && s.frame.posAdjust[1] == 0.0f && s.frame.posAdjust[2] == 0.0f) {
             s.frame.posAdjust[0] = ec.camPos[0];
             s.frame.posAdjust[1] = ec.camPos[1];

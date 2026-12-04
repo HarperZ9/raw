@@ -206,8 +206,10 @@ float evalWaterWaveHeight(float2 xy, float wt, float2 flowDir, float2 flowPerp, 
         const float sR = kSinR[oct];
         const float an = kAniso[oct];
         const float2 qRot = float2(pWarp.x * cR - pWarp.y * sR, (pWarp.x * sR + pWarp.y * cR) * an);
-        const float2 adv  = float2(-wtSlow * kSpd[oct] * gScale * 1.05f, wtSlow * kSpd[oct] * gScale * 0.22f);
-        const float4 ng   = rawNoise3Grad(float3(qRot * kFreq[oct] + adv, wtSlow * (0.26f + 0.12f * float(oct)) * gScale) + kOff[oct]);
+        const float kPhys = kFreq[oct] * 70.0f;
+        const float dispOmega = sqrt(gPhys * kPhys * tanh(min(kPhys * depthM, 8.0f))) * 0.24f;
+        const float2 adv  = float2(-wtSlow * dispOmega * 1.05f, wtSlow * dispOmega * 0.22f);
+        const float4 ng   = rawNoise3Grad(float3(qRot * kFreq[oct] + adv, wtSlow * (0.24f + 0.10f * float(oct)) * gScale) + kOff[oct]);
         const float octDepthW = (oct == 0) ? lerp(0.36f, 1.0f, deepSwellMask) : ((oct == 1) ? lerp(0.58f, 1.0f, deepSwellMask) : 1.0f);
         const float aOct = kAmp[oct] * ampScale * octDepthW;
         const float vC = ng.x - 0.5f;
@@ -410,8 +412,8 @@ void water(uint3 id : SV_DispatchThreadID) {
                 const float4 cap1 = rawNoise3Grad(float3(pCap1 * 0.048f, wtSlow * 0.48f + 13.7f));
                 const float4 cap2 = rawNoise3Grad(float3(pCap2 * 0.118f, wtSlow * 0.78f + 29.1f));
                 const float2 gCap2W = float2(cap2.y * 0.616f + cap2.z * 0.788f, -cap2.y * 0.788f + cap2.z * 0.616f);
-                const float nearRip = smoothstep(3800.0f, 160.0f, wDist) * (isCoastalSea ? ampScale : min(ampScale, 0.22f));
-                waveG += (cap1.yz * 0.068f + gCap2W * 0.030f) * nearRip;
+                const float nearRip = smoothstep(3800.0f, 160.0f, wDist) * smoothstep(24.0f, 160.0f, wDist) * (isCoastalSea ? ampScale : min(ampScale, 0.22f));
+                waveG += (cap1.yz * 0.058f + gCap2W * 0.022f) * nearRip;
                 // Wave 77: Coherent gust-advected capillary normal ripple perturbation (coupled to Wave 74 gust field):
                 const float4 wGustCap = rawEvalCoherentWindGust4(wpW, cloudWind, weather, wt);
                 const RawGustWaterResult gustCapW77 = rawEvalGustWaterFoamRipple(
@@ -482,7 +484,8 @@ void water(uint3 id : SV_DispatchThreadID) {
                     simFlowVel = swState.yz * edgeFade;
                     const float simSpd = length(simFlowVel);
                     riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.022f) * edgeFade));
-                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.35f), -0.45f.xx, 0.45f.xx);
+                    const float nearCamClean = lerp(0.45f, 1.0f, smoothstep(32.0f, 200.0f, wDist));
+                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.35f), -0.42f.xx, 0.42f.xx) * nearCamClean;
                     const float sweActivity = saturate(length(sweSlope) * 2.4f + abs(swState.x) * 0.35f + simSpd * 0.024f);
                     const float sweNormWeight = edgeFade * lerp(0.24f, 0.68f, sweActivity);
                     n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.25f)));

@@ -133,7 +133,9 @@ struct HavokState {
     uint8_t* bLockFps = nullptr;
     LARGE_INTEGER freq{};
     LARGE_INTEGER lastQpc{};
-    float emaDt = 1.0f / 60.0f;
+    double emaDt = 1.0 / 120.0;
+    uint32_t stabilizeFrames = 120u;
+    uint32_t lastSpaceKey = 0u;
 } g_havok;
 
 void* FindSettingPtr(const Image& img, const std::vector<RefTarget>& refs, const char* name) {
@@ -142,6 +144,18 @@ void* FindSettingPtr(const Image& img, const std::vector<RefTarget>& refs, const
     return nullptr;
 }
 }  // namespace
+
+void HavokFixNotifyCellChange(uint32_t spaceKey, bool /*isInterior*/) {
+    if (!g_havok.enabled) return;
+    if (spaceKey == 0u || spaceKey == g_havok.lastSpaceKey) return;
+    g_havok.lastSpaceKey = spaceKey;
+    g_havok.stabilizeFrames = kCellStabilizeFrames;
+    g_havok.emaDt = kStabilizeMaxDt;
+    if (g_havok.fMaxTime) *g_havok.fMaxTime = static_cast<float>(kStabilizeMaxDt);
+    if (g_havok.fMaxTimeComplex) *g_havok.fMaxTimeComplex = static_cast<float>(kStabilizeMaxDt * 1.5);
+    if (g_havok.uMaxSteps) *g_havok.uMaxSteps = 1u;
+    if (g_havok.uMaxStepsComplex) *g_havok.uMaxStepsComplex = 1u;
+}
 
 std::string HavokFixInit(const Image& img, const std::vector<RefTarget>& refs) {
     g_havok = {};
@@ -156,15 +170,18 @@ std::string HavokFixInit(const Image& img, const std::vector<RefTarget>& refs) {
     g_havok.bLockFps = reinterpret_cast<uint8_t*>(FindSettingPtr(img, refs, "bLockFramerate:Display"));
     if (!g_havok.fMaxTime) return "havok fix: fMaxTime:HAVOK not found in version table";
     if (g_havok.bLockFps) *g_havok.bLockFps = 0;
-    // Raise sub-step ceilings to 6 so 144-360 Hz gameplay stays deterministic with zero clutter/water explosions:
-    if (g_havok.uMaxSteps && *g_havok.uMaxSteps < 6u) *g_havok.uMaxSteps = 6u;
-    if (g_havok.uMaxStepsComplex && *g_havok.uMaxStepsComplex < 6u) *g_havok.uMaxStepsComplex = 6u;
+    // Start in cell-entry stabilization mode (1 substep, <=1/120s) so initial load settles clutter gently.
+    g_havok.stabilizeFrames = kCellStabilizeFrames;
+    g_havok.emaDt = kStabilizeMaxDt;
+    *g_havok.fMaxTime = static_cast<float>(kStabilizeMaxDt);
+    if (g_havok.fMaxTimeComplex) *g_havok.fMaxTimeComplex = static_cast<float>(kStabilizeMaxDt * 1.5);
+    if (g_havok.uMaxSteps) *g_havok.uMaxSteps = 1u;
+    if (g_havok.uMaxStepsComplex) *g_havok.uMaxStepsComplex = 1u;
     QueryPerformanceFrequency(&g_havok.freq);
     QueryPerformanceCounter(&g_havok.lastQpc);
-    g_havok.emaDt = 1.0f / 60.0f;
     g_havok.enabled = true;
-    char out[224];
-    std::snprintf(out, sizeof out, "havok fix: active 30-360Hz (%s, fMaxTime=%p complex=%p lockFps=%p steps=%p)",
+    char out[240];
+    std::snprintf(out, sizeof out, "havok fix: active 60-360Hz + cell-entry stabilizer (%s, fMaxTime=%p complex=%p lockFps=%p steps=%p)",
                   prof.displayName, g_havok.fMaxTime, g_havok.fMaxTimeComplex, g_havok.bLockFps, g_havok.uMaxSteps);
     return out;
 }
@@ -175,16 +192,13 @@ void HavokFixOnPresent() {
     QueryPerformanceCounter(&now);
     const double rawDt = double(now.QuadPart - g_havok.lastQpc.QuadPart) / double(g_havok.freq.QuadPart);
     g_havok.lastQpc = now;
-    if (rawDt <= 0.0004 || rawDt > 0.25) return;  // ignore loading screens / paused spikes
-    // Smooth 24 Hz to 360 Hz adaptive Havok step (0.002778s .. 0.041667s) across Skyrim SE & Fallout 4:
-    const float clampedDt = rawDt < 0.002778 ? 0.002778f : (rawDt > 0.041667 ? 0.041667f : float(rawDt));
-    g_havok.emaDt = g_havok.emaDt * 0.65f + clampedDt * 0.35f;
-    const float mt = g_havok.emaDt < 0.002778f ? 0.002778f : (g_havok.emaDt > 0.041667f ? 0.041667f : g_havok.emaDt);
+    float mt = 0.0f, mtc = 0.0f;
+    uint32_t steps = 4u, stepsC = 4u;
+    ComputeHavokPhysicsStep(rawDt, g_havok.emaDt, g_havok.stabilizeFrames, mt, mtc, steps, stepsC);
     *g_havok.fMaxTime = mt;
-    if (g_havok.fMaxTimeComplex) {
-        const float mtc = mt * 2.0f;
-        *g_havok.fMaxTimeComplex = mtc < 0.005556f ? 0.005556f : (mtc > 0.066667f ? 0.066667f : mtc);
-    }
+    if (g_havok.fMaxTimeComplex) *g_havok.fMaxTimeComplex = mtc;
+    if (g_havok.uMaxSteps) *g_havok.uMaxSteps = steps;
+    if (g_havok.uMaxStepsComplex) *g_havok.uMaxStepsComplex = stepsC;
 }
 
 std::string ApplyEngineTuning(const Image& img, const std::vector<RefTarget>& refs) {
@@ -233,22 +247,22 @@ std::string ApplyEngineTuning(const Image& img, const std::vector<RefTarget>& re
         {"fSunGlareSize:Weather", "0.0"},
         {"fSunGlareMultiplier:Weather", "0.0"},
         {"uiNumActorsAllowedToMorph:FaceGen", "64"},
-        {"fLODFadeOutMultActors:LOD", "15.0"},
-        {"fLODFadeOutMultObjects:LOD", "15.0"},
+        {"fLODFadeOutMultActors:LOD", "18.0"},
+        {"fLODFadeOutMultObjects:LOD", "18.0"},
         {"fLODFadeOutMultItems:LOD", "15.0"},
-        {"fSpecularLODStartFade:Display", "4000.0"},
-        {"fShadowLODStartFade:Display", "2000.0"},
-        {"fMeshLODLevel1FadeDist:Display", "8192.0"},
-        {"fMeshLODLevel2FadeDist:Display", "16384.0"},
-        {"fGrassStartFadeDistance:Grass", "11000.0"},
-        {"fGrassMaxStartFadeDistance:Grass", "14000.0"},
-        {"fGrassWindMagnitudeMin:Grass", "0.45"},
-        {"fGrassWindMagnitudeMax:Grass", "1.65"},
+        {"fSpecularLODStartFade:Display", "5500.0"},
+        {"fShadowLODStartFade:Display", "3000.0"},
+        {"fMeshLODLevel1FadeDist:Display", "12288.0"},
+        {"fMeshLODLevel2FadeDist:Display", "20480.0"},
+        {"fGrassStartFadeDistance:Grass", "12000.0"},
+        {"fGrassMaxStartFadeDistance:Grass", "16000.0"},
+        {"fGrassWindMagnitudeMin:Grass", "0.55"},
+        {"fGrassWindMagnitudeMax:Grass", "1.95"},
         {"iMaxGrassTypesPerTexure:Grass", "15"},
-        {"fLightLODStartFade:Display", "18000.0"},
-        {"fTreeLoadDistance:Trees", "95000.0"},
-        {"fTreesMidLODSwitchDist:Display", "14000.0"},
-        {"fInteriorShadowDistance:Display", "4500.0"},
+        {"fLightLODStartFade:Display", "22000.0"},
+        {"fTreeLoadDistance:Trees", "140000.0"},
+        {"fTreesMidLODSwitchDist:Display", "16000.0"},
+        {"fInteriorShadowDistance:Display", "5500.0"},
         // Uncap 2011 particle system (750 -> 4096) & decal limits so spells, fires, embers & combat stay dense.
         {"iMaxDesired:Particles", "4096"},
         {"uMaxDecals:Decals", "1000"},
@@ -275,11 +289,11 @@ std::string ApplyEngineTuning(const Image& img, const std::vector<RefTarget>& re
         {"fVisibleNavmeshMoveDist:Combat", "16000.0"},
         {"iNumberActorsInCombatPlayer:Combat", "32"},
         {"fActiveEffectConditionUpdateInterval:Gameplay", "0.25"},
-        {"fExplosionMaxImpulse", "240.0"},
-        {"fGameplayImpulseMultBiped", "0.62"},
-        {"fGameplayImpulseMultClutter", "0.55"},
-        {"fGameplayImpulseMultProp", "0.65"},
-        {"fVelocityDamping:RagdollAnim", "0.14"},
+        {"fExplosionMaxImpulse", "180.0"},
+        {"fGameplayImpulseMultBiped", "0.58"},
+        {"fGameplayImpulseMultClutter", "0.35"},
+        {"fGameplayImpulseMultProp", "0.48"},
+        {"fVelocityDamping:RagdollAnim", "0.18"},
         {"bFootIK:RagdollAnim", "1"},
         {"bLookIK:RagdollAnim", "1"},
         // Native Engine-Level Tactical Combat AI, Stagger & Responsive ARPG Hit-Feel (verified 1.7.104.0 GMSTs):

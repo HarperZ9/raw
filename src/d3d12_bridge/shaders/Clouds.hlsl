@@ -66,40 +66,45 @@ float cloudDensityVol(float3 pa, bool detail) {
     const float alt = length(float3(dxy.x, dxy.y, R + paZEff)) - R;
     const float h = (alt - clouds.y) / max(clouds.z, 1.0f);
     if (h <= 0.0f || h >= 1.0f) { return 0.0f; }
-    // Wave 46 Pause-Aware Bulk Wind Advection + Shared Convective Weather Field (1:1 synced with LightingCommon::cloudShadowN!):
+    // Wave 46 + v7.8.0 Altitude-Stratified Ekman-Spiral Wind Shear & 4D Moisture Condensation Solver:
+    // Low cumulus decks drift with surface flow, mid-altitude stratocumulus veers +30 deg faster,
+    // and high anvils/cirrus stream along the upper jet (+54 deg veer) while moisture pockets condense, split & merge.
     const float simTimeV = physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w;
-    const float2 wBulk = cloudWind.xy;
-    const float2 wUnit = normalize(wBulk + float2(1.0e-3f, 0.0f));
-    const float3 wind = float3(wBulk * (simTimeV * 0.28f), 0.0f);
-    const float3 sheared = pa + wind + float3(wUnit, 0.0f) * (h * h * 650.0f);
+    const float2 wAlt = ekmanWind(h);
+    const float2 wUnit = normalize(wAlt + float2(1.0e-3f, 0.0f));
+    const float3 wind = float3(wAlt * (simTimeV * 0.28f), 0.0f);
+    const float3 sheared = pa + wind + float3(wUnit, 0.0f) * (h * h * 820.0f);
     const float cover = saturate(clouds.x);
-    const float stormType = saturate(weather.w * 1.4f + max(cover - 0.78f, 0.0f) * 2.5f);
+    const float stormType = saturate(weather.w * 1.4f + weather.z * 0.95f + max(cover - 0.78f, 0.0f) * 2.5f);
 
-    // Unified 2D continental convective weather map (matches cloudShadowN 1:1!) + fine detail curl-vortex modulation:
-    const float tMorph = simTimeV * 0.0022f;
+    // Unified 2D continental convective weather map + 4D dynamic moisture front (morphing/splitting/merging banks):
+    const float tMorph = simTimeV * (0.0028f + stormType * 0.0022f);
     const float2 wUv = sheared.xy / 46000.0f;
-    const float2 curl1 = detail ? (cloudCurl2D(wUv * 1.35f, tMorph * 0.65f) * 0.14f) : 0.0f.xx;
-    const float2 curl2 = detail ? (cloudCurl2D(wUv * 2.85f + curl1 * 0.55f, tMorph * 1.15f) * 0.06f) : 0.0f.xx;
-    const float2 curlW = clamp(curl1 + curl2, -0.22f.xx, 0.22f.xx);
+    const float2 curl1 = detail ? (cloudCurl2D(wUv * 1.35f, tMorph * 0.65f) * 0.16f) : 0.0f.xx;
+    const float2 curl2 = detail ? (cloudCurl2D(wUv * 2.85f + curl1 * 0.55f, tMorph * 1.25f) * 0.075f) : 0.0f.xx;
+    const float2 curlW = clamp(curl1 + curl2, -0.25f.xx, 0.25f.xx);
     const float wCov = rawCloudConvectiveField(pa.xy + curlW * 12000.0f, simTimeV);
-    const float wConv = saturate(cNoise(float3(wUv * 1.55f + 19.3f + curlW * 0.5f, 5.1f + tMorph * 0.5f)) * 0.72f + stormType * 0.45f);
-    const float topCap = lerp(0.46f, 0.97f, wConv);
+    const float3 moistP = float3((pa.xy + wAlt * (simTimeV * 0.14f)) / 56000.0f, h * 1.40f + tMorph * 1.85f);
+    const float moistField = cNoise(moistP) * 0.62f + cNoise(moistP * 2.35f + float3(4.1f, -6.7f, tMorph * 2.6f)) * 0.38f;
+    const float moistCond = smoothstep(0.24f, 0.76f, moistField + (stormType - 0.22f) * 0.26f);
+    const float wConv = saturate(cNoise(float3(wUv * 1.55f + 19.3f + curlW * 0.5f, 5.1f + tMorph * 0.65f)) * 0.68f + moistCond * 0.22f + stormType * 0.42f);
+    const float topCap = lerp(0.46f, 0.98f, wConv);
     // Flat Lifting Condensation Level (LCL) base (0..0.062) + billowing convective thermal towers + cumulonimbus anvil spread:
     const float baseGrad = smoothstep(0.0f, 0.062f, h);
-    const float towerBulge = 1.0f + smoothstep(0.14f, 0.52f, h) * (1.0f - smoothstep(0.58f, topCap, h)) * (0.22f * wConv);
+    const float towerBulge = 1.0f + smoothstep(0.14f, 0.52f, h) * (1.0f - smoothstep(0.58f, topCap, h)) * (0.26f * wConv);
     const float topGrad  = 1.0f - smoothstep(topCap * 0.44f, topCap, h);
-    const float anvilSpread = stormType * smoothstep(0.68f, 0.88f, h) * (1.0f - smoothstep(0.89f, 0.99f, h)) * 0.28f;
-    const float virgaCurtain = stormType * (1.0f - smoothstep(0.015f, 0.16f, h)) * smoothstep(0.54f, 0.82f, wCov) * 0.24f;
+    const float anvilSpread = stormType * smoothstep(0.66f, 0.88f, h) * (1.0f - smoothstep(0.89f, 0.99f, h)) * 0.32f;
+    const float virgaCurtain = stormType * (1.0f - smoothstep(0.015f, 0.18f, h)) * smoothstep(0.52f, 0.82f, wCov) * 0.28f;
     const float hGrad = saturate(baseGrad * topGrad * towerBulge + anvilSpread + virgaCurtain);
     if (hGrad <= 0.001f) { return 0.0f; }
 
     // Sculptural 64^3 Periodic 3D Perlin-Worley Cumulus (convective 26k towers + wind-sheared tops):
-    const float tEvo = camPosW.w * 0.0030f;
-    const float3 baseUvw = float3(sheared.x / 26000.0f, sheared.y / 26000.0f, (alt - clouds.y) / 16000.0f - tEvo * 0.12f);
+    const float tEvo = simTimeV * 0.0032f;
+    const float3 baseUvw = float3(sheared.x / 26000.0f, sheared.y / 26000.0f, (alt - clouds.y) / 16000.0f - tEvo * 0.14f);
     const float4 vol0 = sampleCloudVol(baseUvw);
     const float lowWorley = vol0.g * 0.625f + vol0.b * 0.25f + vol0.a * 0.125f;
     const float baseShape = cRemap(vol0.r, -(1.0f - lowWorley) * 0.62f, 1.0f, 0.0f, 1.0f);
-    const float localCov = saturate(cover * lerp(0.40f, 1.32f, smoothstep(0.24f, 0.78f, wCov)));
+    const float localCov = saturate(cover * lerp(0.38f, 1.32f, smoothstep(0.24f, 0.78f, wCov)) * lerp(0.76f, 1.24f, moistCond));
     const float thresh = lerp(0.62f, lerp(0.40f, 0.32f, stormType), localCov);
     float dens = saturate((baseShape * hGrad - thresh) / max(1.0f - thresh, 0.20f));
     dens *= lerp(0.70f, 1.68f, smoothstep(0.035f, 0.38f, h));

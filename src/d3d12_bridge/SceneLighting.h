@@ -22,6 +22,7 @@ struct SceneLight
     float colour[3] = {};     // linear, as the game's lit shader multiplies it
     int   shadowChannel = -1; // 0 to 3: the channel of the game's shadow mask that shadows it; -1 none
     uint32_t draws = 0;       // lit draws that carried it this frame
+    uint32_t flags = 0;       // EngineLight::flags bits (8=kLightFire, 16=kLightMagic, 32=kLightEmitter)
 };
 
 struct SceneLighting
@@ -52,6 +53,7 @@ struct SceneLighting
     bool  menuPaused = false;       // exact UI::Singleton->numPausesGame > 0 (MapMenu/Inventory/Pause isolation)
     float waterHeight = -14000.0f;  // exact TESObjectCELL::waterHeight / TESWorldSpace::defaultWaterHeight
     uint32_t camStateId = 0xFFFFFFFFu; // exact TESCamera::currentState->id (0=1stP, 3=Free, 9=3rdP)
+    uint32_t worldspaceFormId = 0;  // exact TESWorldSpace formID (0x3C=Tamriel; lower 24b 0x000800=Solstheim)
     uint32_t cascades = 0;
     float cascade[2][3][4] = {};
     float cascadeBias[2] = {};

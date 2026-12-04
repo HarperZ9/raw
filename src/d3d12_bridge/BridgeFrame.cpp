@@ -519,28 +519,43 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
     fp.windDrag = isInterior ? 0.65f : 1.55f;
     fp.rainIntensity = isInterior ? 0.0f : std::clamp(fi.rainIntensity, 0.0f, 1.0f);
     fp.ambientTempK = std::clamp(fi.ambientTempC + 273.15f, 220.0f, 330.0f);
+    fp.cellSize = isInterior ? 2.85f : 3.25f;
     fp.enableCeiling = isInterior;
-    fp.jacobiIterations = 8u;
+    fp.jacobiIterations = 12u;
 
     // Rainstorm suppression: moderate rain damps & steams outdoor flames; massive rainstorms (>0.82) extinguish them!
     const float extRainSurvive = isInterior ? 1.0f : std::clamp(1.0f - (fp.rainIntensity - 0.35f) * 1.85f, 0.0f, 1.0f);
-    const float windTiltX = isInterior ? 0.0f : std::clamp(fp.windVelW[0] * 0.012f, -0.65f, 0.65f);
-    const float windTiltY = isInterior ? 0.0f : std::clamp(fp.windVelW[1] * 0.012f, -0.65f, 0.65f);
+    const float windTiltX = isInterior ? 0.0f : std::clamp(fp.windVelW[0] * 0.014f, -0.72f, 0.72f);
+    const float windTiltY = isInterior ? 0.0f : std::clamp(fp.windVelW[1] * 0.014f, -0.72f, 0.72f);
 
-    // Anchor domain around closest verified warm fire emitter within 1400u (broadened to catch hearths, inn firepits & braziers):
+    // Anchor domain around closest verified fire emitter within 1400u:
+    // Pass 1 takes exact replaced vanilla flame/brazier/torch/hearth meshes (kLightFire | kLightEmitter = 40) at exact wz,
+    // Pass 2 supplements with remaining warm hearth NiPointLights using a gentle -14u base offset.
     float anchorW[3] = {lighting.posAdjust[0], lighting.posAdjust[1], lighting.posAdjust[2]};
     float bestFireD2 = 1400.0f * 1400.0f;
     float minEmitterZ = lighting.posAdjust[2] - 110.0f;
     uint32_t emitCount = 0u;
-    for (uint32_t i = 0; i < lighting.lightCount && emitCount < 16u; ++i) {
-        const SceneLight& l = lighting.lights[i];
-        if (l.colour[0] > l.colour[1] * 1.16f && l.colour[0] > l.colour[2] * 1.65f &&
-            l.colour[0] > 0.35f && l.radius >= 40.0f && l.radius <= 680.0f) {
+    for (int passIdx = 0; passIdx < 2 && emitCount < 16u; ++passIdx) {
+        for (uint32_t i = 0; i < lighting.lightCount && emitCount < 16u; ++i) {
+            const SceneLight& l = lighting.lights[i];
+            const bool isExactFlame = ((l.flags & 40u) == 40u);
+            if ((passIdx == 0) != isExactFlame) continue;
+            const bool isWarmLight = (l.colour[0] > l.colour[1] * 1.14f && l.colour[0] > l.colour[2] * 1.55f &&
+                                      l.colour[0] > 0.32f && l.radius >= 8.0f && l.radius <= 680.0f);
+            if (!isExactFlame && !isWarmLight) continue;
             const float wx = lighting.posAdjust[0] + l.position[0];
             const float wy = lighting.posAdjust[1] + l.position[1];
             const float wz = lighting.posAdjust[2] + l.position[2];
+            const float emitZ = isExactFlame ? wz : (wz - (isInterior ? 14.0f : 18.0f));
+            bool dup = false;
+            for (uint32_t k = 0; k < emitCount; ++k) {
+                const float dx = fp.emitters[k].posW[0] - wx;
+                const float dy = fp.emitters[k].posW[1] - wy;
+                const float dz = fp.emitters[k].posW[2] - emitZ;
+                if (dx * dx + dy * dy + dz * dz < 34.0f * 34.0f) { dup = true; break; }
+            }
+            if (dup) continue;
             const float d2 = l.position[0] * l.position[0] + l.position[1] * l.position[1] + l.position[2] * l.position[2];
-            const float emitZ = wz - (isInterior ? 26.0f : 38.0f);
             if (d2 < bestFireD2) {
                 bestFireD2 = d2;
                 anchorW[0] = wx; anchorW[1] = wy; anchorW[2] = emitZ;
@@ -550,13 +565,14 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
             em.posW[0] = wx;
             em.posW[1] = wy;
             em.posW[2] = emitZ;
-            em.radius = std::clamp(l.radius * 0.045f, 5.0f, 14.0f);
-            em.ignitionTempK = std::clamp((2050.0f + l.colour[0] * 920.0f) * (0.45f + 0.55f * extRainSurvive), 1400.0f, 3350.0f);
-            em.fuelRate = (isInterior ? 2.15f : 2.55f) * extRainSurvive;
-            em.jetSpeed = (isInterior ? 30.0f : 36.0f) * (0.35f + 0.65f * extRainSurvive);
-            em.curlStrength = 18.0f + (isInterior ? 0.0f : std::clamp(fi.beaufortScale * 1.6f, 0.0f, 14.0f));
+            em.radius = isExactFlame ? std::clamp(l.radius * 0.14f, 4.2f, 13.5f)
+                                     : std::clamp(l.radius * 0.042f, 4.8f, 12.5f);
+            em.ignitionTempK = std::clamp((2250.0f + l.colour[0] * 980.0f) * (0.45f + 0.55f * extRainSurvive), 1450.0f, 3550.0f);
+            em.fuelRate = (isInterior ? 2.45f : 2.95f) * extRainSurvive;
+            em.jetSpeed = (isInterior ? 34.0f : 42.0f) * (0.35f + 0.65f * extRainSurvive);
+            em.curlStrength = 22.0f + (isInterior ? 0.0f : std::clamp(fi.beaufortScale * 1.8f, 0.0f, 16.0f));
             em.jetDir[0] = windTiltX; em.jetDir[1] = windTiltY; em.jetDir[2] = 1.0f;
-            em.sootSeedRate = isInterior ? 0.06f : (0.24f + fp.rainIntensity * 0.45f);
+            em.sootSeedRate = isInterior ? 0.05f : (0.28f + fp.rainIntensity * 0.45f);
         }
     }
     fp.emitterCount = emitCount;
@@ -605,6 +621,9 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
     wp.swellAmp = isInterior ? 0.15f : std::clamp(0.45f + fi.beaufortScale * 0.42f, 0.25f, 4.5f);
     wp.rainIntensity = isInterior ? 0.0f : std::clamp(fi.rainIntensity, 0.0f, 1.0f);
     wp.waterPlaneZ = fi.waterPlaneZ;
+    static float s_prevFootXY[32][2] = {};
+    static bool  s_prevFootValid[32] = {};
+    const float invDt = 1.0f / std::max(dtSec, 0.004f);
     uint32_t wakeCount = 0u;
     for (uint32_t i = 0; i < 32u; ++i) {
         if (fi.footTrail[i][3] > 0.01f) {
@@ -613,10 +632,24 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
             tr.posW[1] = fi.footTrail[i][1];
             tr.posW[2] = fi.footTrail[i][2];
             tr.strength = fi.footTrail[i][3];
-            tr.velW[0] = 0.0f;
-            tr.velW[1] = 0.0f;
-            tr.radius = 20.0f;
-            tr.splashScale = 1.0f;
+            float vx = 0.0f, vy = 0.0f;
+            if (s_prevFootValid[i]) {
+                const float dx = tr.posW[0] - s_prevFootXY[i][0];
+                const float dy = tr.posW[1] - s_prevFootXY[i][1];
+                if (dx * dx + dy * dy < 180.0f * 180.0f) {
+                    vx = std::clamp(dx * invDt, -220.0f, 220.0f);
+                    vy = std::clamp(dy * invDt, -220.0f, 220.0f);
+                }
+            }
+            s_prevFootXY[i][0] = tr.posW[0];
+            s_prevFootXY[i][1] = tr.posW[1];
+            s_prevFootValid[i] = true;
+            tr.velW[0] = vx;
+            tr.velW[1] = vy;
+            tr.radius = 22.0f;
+            tr.splashScale = 1.0f + std::min(std::sqrt(vx * vx + vy * vy) * 0.006f, 0.85f);
+        } else {
+            s_prevFootValid[i] = false;
         }
     }
     wp.trailCount = wakeCount;
@@ -624,7 +657,16 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
     lastFluidWaterWakes = wakeCount;
 
     if (emitCount > 0u || fluidStepFrames == 0ull) {
-        fluidSim.StepFire(fluidList.Get(), fp);
+        if (dtSec > 0.0115f && emitCount > 0u) {
+            // Dual-substep 3D Navier-Stokes fire advection whenever frame dt > 1/87s for butter-smooth turbulent flames.
+            FluidFireParams fpSub = fp;
+            fpSub.dt = dtSec * 0.5f;
+            fluidSim.StepFire(fluidList.Get(), fpSub);
+            fpSub.timeSec += fpSub.dt;
+            fluidSim.StepFire(fluidList.Get(), fpSub);
+        } else {
+            fluidSim.StepFire(fluidList.Get(), fp);
+        }
     }
     fluidSim.StepWater(fluidList.Get(), wp);
 
@@ -2587,9 +2629,12 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     const void* terrainU = nullptr;
     size_t terrainUb = 0;
     static const int s_standaloneSims = GetPrivateProfileIntA("D3D12Bridge", "StandaloneSims", 0, "d3d11_proxy.ini");
+    static const int s_standaloneTerrain = GetPrivateProfileIntA("D3D12Bridge", "StandaloneTerrain", 0, "d3d11_proxy.ini");
+    static const int s_liveWorldSolvers = GetPrivateProfileIntA("D3D12Bridge", "LiveWorldSolvers", 1, "d3d11_proxy.ini");
     static const int s_fluidSim = GetPrivateProfileIntA("D3D12Bridge", "FluidSim", 1, "d3d11_proxy.ini");
     const bool allowStandalone = (s_standaloneSims != 0);
-    const bool runTerrain = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && !isInterior &&
+    const bool allowLiveSolvers = (s_liveWorldSolvers != 0) || allowStandalone;
+    const bool runTerrain = (s_standaloneTerrain != 0) && allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && !isInterior &&
                             !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
                             LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
     const bool runFluid = (s_fluidSim != 0) && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
@@ -2598,7 +2643,7 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     const bool runXpbd = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();
     const bool runGpuCull = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuCullReady && m->gpuCull &&
                             m->gpuCull->Ready() && m->depthIn.res12 != nullptr;
-    const bool runLightClusters = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->lightClustersReady &&
+    const bool runLightClusters = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->lightClustersReady &&
                                   m->lightClusters && m->lightClusters->Ready();
     const bool runVolFroxels = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->volFroxelsReady &&
                                m->volFroxels && m->volFroxels->Ready();
@@ -2615,20 +2660,20 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     const bool runPostCinematic = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->postCinematicReady &&
                                   m->postCinematic && m->postCinematic->Ready() &&
                                   m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runGpuParticles = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
+    const bool runGpuParticles = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
                                  m->gpuParticles && m->gpuParticles->Ready();
     const bool runTsrUpscale = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->tsrUpscaleReady &&
                                m->tsrUpscale && m->tsrUpscale->Ready() &&
                                m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runWaterCaustics = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
+    const bool runWaterCaustics = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
                                   m->waterCaustics && m->waterCaustics->Ready();
-    const bool runSnowDeform = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
+    const bool runSnowDeform = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
                                m->snowDeform && m->snowDeform->Ready();
     LiveWorldBridgeRuntime& lwRt = GetLiveWorldRuntime(m.get());
     if (m->cfg.lightingPass && m->lighting.valid && m->dev12 && m->queue) {
         lwRt.EnsureInit(m->dev12.Get(), m->queue.Get(), m->log);
     }
-    const bool runGrassWind = allowStandalone && m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
+    const bool runGrassWind = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
     const bool runLiveWorld = (allowStandalone || lwRt.activeDebugView != 0u) &&
                               m->cfg.lightingPass && m->lighting.valid && lwRt.liveWorldReady && lwRt.liveWorld &&
                               lwRt.liveWorld->Ready() && m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr &&

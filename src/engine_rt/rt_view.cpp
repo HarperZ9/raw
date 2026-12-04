@@ -320,6 +320,41 @@ bool SehSetGameHour(float hour) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+bool SehSetTimeScale(float scale) {
+    __try {
+        if (!std::isfinite(scale) || !g_base || !kCalendar) return false;
+        const float clamped = std::clamp(scale, 0.0f, 1000.0f);
+        const uint8_t* cal = At<const uint8_t*>(g_base, kCalendar);
+        if (!cal) return false;
+        uint8_t* ts = const_cast<uint8_t*>(At<const uint8_t*>(cal, 0x30));
+        if (!ts) return false;
+        const float cur = At<float>(ts, 0x34);
+        if (!std::isfinite(cur) || cur < 0.0f || cur > 10000.0f) return false;
+        std::memcpy(ts + 0x34, &clamped, sizeof(float));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool SehSetCameraFov(float worldFovDeg, float firstPersonFovDeg) {
+    __try {
+        if (!g_base || !kPlayerCamera) return false;
+        uint8_t* cam = const_cast<uint8_t*>(At<const uint8_t*>(g_base, kPlayerCamera));
+        if (!cam) return false;
+        const float curW = At<float>(cam, 0x13C);
+        if (!std::isfinite(curW) || curW < 10.0f || curW > 179.0f) return false;
+        bool wrote = false;
+        if (std::isfinite(worldFovDeg) && worldFovDeg >= 40.0f && worldFovDeg <= 140.0f) {
+            std::memcpy(cam + 0x13C, &worldFovDeg, sizeof(float));
+            wrote = true;
+        }
+        if (std::isfinite(firstPersonFovDeg) && firstPersonFovDeg >= 40.0f && firstPersonFovDeg <= 140.0f) {
+            std::memcpy(cam + 0x140, &firstPersonFovDeg, sizeof(float));
+            wrote = true;
+        }
+        return wrote;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 uint32_t DiscoverAddUiMessageRva(const Image& img, uint32_t uiMqRva) {
     if (!img.base || !uiMqRva || img.textEnd <= img.textBegin + 32u) return 0u;
     std::unordered_map<uint32_t, uint32_t> counts;
@@ -598,7 +633,25 @@ bool SetPlayerPose(float x, float y, float z, float pitchRad, float yawRad) {
 }
 
 bool SetGameHour(float hour) {
-    return SehSetGameHour(hour);
+    if (!SehSetGameHour(hour)) return false;
+    std::lock_guard<std::mutex> g(g_m);
+    g_view.gameHour = std::clamp(hour, 0.0f, kMaxGameHour);
+    return true;
+}
+
+bool SetTimeScale(float scale) {
+    if (!SehSetTimeScale(scale)) return false;
+    std::lock_guard<std::mutex> g(g_m);
+    g_view.timeScale = std::clamp(scale, 0.0f, 1000.0f);
+    return true;
+}
+
+bool SetCameraFov(float worldFovDeg, float firstPersonFovDeg) {
+    if (!SehSetCameraFov(worldFovDeg, firstPersonFovDeg)) return false;
+    std::lock_guard<std::mutex> g(g_m);
+    if (std::isfinite(worldFovDeg) && worldFovDeg >= 40.0f && worldFovDeg <= 140.0f) g_view.fov = worldFovDeg;
+    if (std::isfinite(firstPersonFovDeg) && firstPersonFovDeg >= 40.0f && firstPersonFovDeg <= 140.0f) g_view.fovFirstPerson = firstPersonFovDeg;
+    return true;
 }
 
 bool IsMenuPausedOrModal() noexcept {

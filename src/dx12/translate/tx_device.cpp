@@ -174,6 +174,12 @@ STDMETHODIMP Device::QueryInterface(REFIID r, void** o)
         AddRef();
         return S_OK;
     }
+    if (r == __uuidof(ID3D10Multithread)) {
+        multithread.dev = this;
+        *o = static_cast<ID3D10Multithread*>(&multithread);
+        AddRef();
+        return S_OK;
+    }
     LogIid("device", r);
     *o = nullptr;
     return E_NOINTERFACE;
@@ -331,6 +337,40 @@ void GetNative(ID3D11Device* device, void** d3d12Device, void** d3d12Queue)
 {
     if (d3d12Device) *d3d12Device = Dev(device)->d3d.Get();
     if (d3d12Queue) *d3d12Queue = Dev(device)->queue.Get();
+}
+
+STDMETHODIMP Device::MultithreadPart::QueryInterface(REFIID r, void** o) { return dev->QueryInterface(r, o); }
+STDMETHODIMP_(ULONG) Device::MultithreadPart::AddRef() { return dev->AddRef(); }
+STDMETHODIMP_(ULONG) Device::MultithreadPart::Release() { return dev->Release(); }
+STDMETHODIMP_(void) Device::MultithreadPart::Enter()
+{
+    if (protected_.load(std::memory_order_acquire)) lock_.lock();
+}
+STDMETHODIMP_(void) Device::MultithreadPart::Leave()
+{
+    if (protected_.load(std::memory_order_acquire)) lock_.unlock();
+}
+STDMETHODIMP_(BOOL) Device::MultithreadPart::SetMultithreadProtected(BOOL bMTProtect)
+{
+    return protected_.exchange(bMTProtect ? TRUE : FALSE, std::memory_order_acq_rel);
+}
+STDMETHODIMP_(BOOL) Device::MultithreadPart::GetMultithreadProtected()
+{
+    return protected_.load(std::memory_order_acquire);
+}
+
+void SetSubdivEnabled(ID3D11Device* device, bool enabled)
+{
+    if (!device) return;
+    Device* d = Dev(device);
+    if (enabled) {
+        if (!d->subdiv.Ready() && d->d3d) {
+            if (!d->subdiv.Init(d->d3d.Get())) return;
+        }
+        d->geometrySubdiv = d->subdiv.Ready();
+    } else {
+        d->geometrySubdiv = false;
+    }
 }
 
 void SetSubdivParams(ID3D11Device* device, float curvatureGain, float snowDepthU, float displaceAmp)

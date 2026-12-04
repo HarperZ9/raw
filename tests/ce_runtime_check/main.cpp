@@ -108,6 +108,7 @@ int RunCompanionHazardGmstTests(void (*checkFn)(bool, const char*));
 int RunConsoleDiagTests(void (*checkFn)(bool, const char*));
 int RunArcheryMountGmstTests(void (*checkFn)(bool, const char*));
 int RunProfilePresetsTests(void (*checkFn)(bool, const char*));
+int RunGuiBridgeTests(void (*checkFn)(bool, const char*));
 int RunShoutsSurvivalGmstTests(void (*checkFn)(bool, const char*));
 int RunShaderHotReloadTests(void (*checkFn)(bool, const char*));
 int RunCrimeMountGmstTests(void (*checkFn)(bool, const char*));
@@ -1109,6 +1110,7 @@ int main() {
     raw::rt::RunConsoleDiagTests(Check);
     raw::rt::RunArcheryMountGmstTests(Check);
     raw::rt::RunProfilePresetsTests(Check);
+    raw::rt::RunGuiBridgeTests(Check);
     raw::rt::RunShoutsSurvivalGmstTests(Check);
     raw::rt::RunShaderHotReloadTests(Check);
     raw::rt::RunCrimeMountGmstTests(Check);

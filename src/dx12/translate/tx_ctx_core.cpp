@@ -54,6 +54,12 @@ STDMETHODIMP Context::QueryInterface(REFIID r, void** o)
         AddRef();
         return S_OK;
     }
+    if (r == __uuidof(ID3D10Multithread)) {
+        dev_->multithread.dev = dev_;
+        *o = static_cast<ID3D10Multithread*>(&dev_->multithread);
+        dev_->AddRef();
+        return S_OK;
+    }
     LogIid("context", r);
     *o = nullptr;
     return E_NOINTERFACE;

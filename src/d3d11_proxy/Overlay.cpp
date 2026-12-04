@@ -1,7 +1,8 @@
-// Overlay.cpp: Design-Canon 10-Domain RAW DX12 Studio UI + Unified Mouse/Keyboard/XInput Controller Stack.
-// Zero SKSE dependency. Uses RawDesignTokens (DESIGN-RULES.md + colour-tokens.json), RawInputEngine, and RawStudioUi.
+// Overlay.cpp: Design-Canon 11-Domain RAW DX12 Studio UI + Unified Mouse/Keyboard/XInput Controller Stack.
+// Zero SKSE dependency. Uses RawDesignTokens, RawInputEngine, RawStudioUi, and OverlayRows.
 // Original work, MIT.
 #include "Overlay.h"
+#include "OverlayRows.h"
 #include "HotReload.h"
 #include "BridgeHookState.h"
 #include "ProxyAPI.h"
@@ -10,7 +11,6 @@
 #include "StreamlineHost.h"
 #include "Translate.h"
 #include "TxMode.h"
-#include "WeatherDrive.h"
 #include "../ui/RawDesignTokens.h"
 #include "../ui/RawInputEngine.h"
 #include "../ui/RawStudioUi.h"
@@ -39,11 +39,7 @@ bool g_menuOpen = false;
 int  g_tab = 0;
 int  g_sel = 0;
 int  g_scroll = 0;
-int  g_hwTier = 4;
-int  g_presetSlot = 1;
-int  g_liveShaderPass = 0;
-bool g_liveShaderGlsl = false;
-float g_menuSnow = -1.0f, g_menuRain = -1.0f;
+StudioUiState g_uiState{};
 
 HWND g_hookHwnd = nullptr;
 WNDPROC g_origWndProc = nullptr;
@@ -73,22 +69,30 @@ bool SubmitClipboardLiveShader()
         CloseClipboard();
     }
     if (src.size() < 16) {
-        g_statusTag = " [CLIPBOARD EMPTY]";
+        g_statusTag = "  [Clipboard Empty]";
         g_savedFrames = 150;
         return false;
     }
-    const char* pass = kLiveShaderPasses[std::clamp(g_liveShaderPass, 0, 7)];
-    const bool ok = HotReload_SubmitLiveShader(pass, src, g_liveShaderGlsl);
-    g_statusTag = ok ? (std::string(" [COMPILING ") + pass + (g_liveShaderGlsl ? " GLSL]" : " HLSL]"))
-                     : " [SHADER BUSY]";
+    const char* pass = kLiveShaderPasses[std::clamp(g_uiState.liveShaderPass, 0, 7)];
+    const bool ok = HotReload_SubmitLiveShader(pass, src, g_uiState.liveShaderGlsl);
+    g_statusTag = ok ? (std::string("  [Compiling ") + pass + (g_uiState.liveShaderGlsl ? " GLSL]" : " HLSL]"))
+                     : "  [Shader Busy]";
     g_savedFrames = 180;
     return ok;
+}
+
+void ForceReloadShadersAndInis()
+{
+    HotReload_ForceReloadAll();
+    g_statusTag = "  [Reloading Shaders + INIs]";
+    g_savedFrames = 180;
 }
 
 // Window subclass captures mouse/keyboard cleanly when RAW Studio is open and feeds wheel/coords to RawInputEngine.
 LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wp == VK_F10) {
+    if ((msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) &&
+        (wp == VK_F10 || wp == VK_F6)) {
         return 0;
     }
     if (g_menuOpen) {
@@ -150,8 +154,10 @@ LRESULT CALLBACK OverlayWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR:
             if (wp == VK_TAB || wp == VK_UP || wp == VK_DOWN || wp == VK_LEFT || wp == VK_RIGHT ||
                 wp == VK_PRIOR || wp == VK_NEXT || wp == 'S' || wp == 's' || wp == 'L' || wp == 'l' ||
-                wp == 'P' || wp == 'p' || wp == 'T' || wp == 't' || wp == VK_ESCAPE ||
-                wp == VK_RETURN || wp == VK_SPACE || wp == VK_END || wp == VK_INSERT || wp == VK_F10)
+                wp == 'P' || wp == 'p' || wp == 'T' || wp == 't' || wp == 'Q' || wp == 'q' ||
+                wp == 'R' || wp == 'r' || wp == VK_F5 || wp == VK_F6 || wp == VK_F7 || wp == VK_F8 ||
+                wp == VK_F9 || wp == VK_ESCAPE || wp == VK_RETURN || wp == VK_SPACE ||
+                wp == VK_END || wp == VK_INSERT || wp == VK_F10)
                 return 0;
             break;
         }
@@ -190,10 +196,11 @@ void SavePresetFile(const std::string& path, const char* tag)
     bool ok = true;
     auto wF = [&](const char* sec, const char* k, float v) { char b[32]; std::snprintf(b, sizeof b, "%.4g", v); if (!WritePrivateProfileStringA(sec, k, b, path.c_str())) ok = false; };
     auto wI = [&](const char* sec, const char* k, int v) { char b[32]; std::snprintf(b, sizeof b, "%d", v); if (!WritePrivateProfileStringA(sec, k, b, path.c_str())) ok = false; };
-    wI("Lighting", "Mode", l.mode); wI("Lighting", "Quality", g_hwTier);
+    wI("Lighting", "Mode", l.mode); wI("Lighting", "Quality", g_uiState.hwTier); wI("Lighting", "HwTier", l.hwTier);
     wI("Lighting", "RtShadows", l.rtShadows ? 1 : 0); wI("Lighting", "RtSky", l.rtSky ? 1 : 0);
     wI("Lighting", "RtReflect", l.rtReflect ? 1 : 0); wI("Lighting", "RtOmm", l.rtOmm ? 1 : 0);
-    wI("Lighting", "RtFar", l.rtFar ? 1 : 0); wI("Lighting", "RtSkin", l.rtSkin ? 1 : 0); wI("Lighting", "RtRest", l.rtRest ? 1 : 0);
+    wI("Lighting", "RtFar", l.rtFar ? 1 : 0); wI("Lighting", "RtSkin", l.rtSkin ? 1 : 0);
+    wI("Lighting", "RtActors", l.rtActors ? 1 : 0); wI("Lighting", "RtRest", l.rtRest ? 1 : 0);
     wF("Lighting", "RtBounce", l.rtBounce); wF("Lighting", "RtBounceInterior", l.rtBounceInterior);
     wF("Lighting", "RtSkyStrength", l.rtSkyStrength); wF("Lighting", "RtSkyLength", l.rtSkyLength);
     wI("Lighting", "Clouds", l.clouds ? 1 : 0); wF("Lighting", "CloudCover", l.cloudCover);
@@ -210,15 +217,16 @@ void SavePresetFile(const std::string& path, const char* tag)
     wF("Lighting", "OklabSat", tm.oklabSat); wF("Lighting", "ShadowLift", tm.shadowLift); wF("Lighting", "HighlightKnee", tm.highlightKnee);
     wI("Lighting", "Rawlss5", l.rawlss5 ? 1 : 0); wI("Lighting", "Dof", l.dof ? 1 : 0);
     wF("Lighting", "DofFStop", l.dofFStop); wF("Lighting", "DofFocalMm", l.dofFocalMm); wF("Lighting", "DofRadius", l.dofRadius);
-    // WorldSim & Geometry Uplift section
+    wI("Translate", "GeometrySubdiv", sim.geomSubdivLevel > 0 ? 1 : 0);
     wI("WorldSim", "GeomSubdivLevel", sim.geomSubdivLevel); wF("WorldSim", "GeomCurvature", sim.geomCurvature);
     wF("WorldSim", "GeomDisplaceScale", sim.geomDisplaceScale); wI("WorldSim", "SnowVolumetric", sim.snowVolumetric ? 1 : 0);
     wF("WorldSim", "SnowMaxDepthU", sim.snowMaxDepthU); wI("WorldSim", "IkFoot", sim.ikFootEnabled ? 1 : 0);
     wI("WorldSim", "CombatAi", sim.combatAiEnabled ? 1 : 0); wF("WorldSim", "ParryWindowMs", sim.parryWindowMs);
     wF("WorldSim", "HitStopMs", sim.hitStopMs); wI("WorldSim", "DarkTheme", sim.darkTheme ? 1 : 0);
     WritePrivateProfileStringA(nullptr, nullptr, nullptr, path.c_str());
+    OverlaySaveEngineIniIfLoaded();
     HotReload_SyncIniTime();
-    g_statusTag = ok ? tag : " [SAVE FAILED]";
+    g_statusTag = ok ? tag : "  [Save Failed]";
     g_savedFrames = 180;
 }
 
@@ -226,7 +234,7 @@ void LoadPresetSlot(int slot)
 {
     const std::string path = ExeDir() + "raw_presets\\slot_" + std::to_string(slot) + ".ini";
     if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        g_statusTag = " [SLOT " + std::to_string(slot) + " EMPTY]";
+        g_statusTag = "  [Slot " + std::to_string(slot) + " Empty]";
         g_savedFrames = 150;
         return;
     }
@@ -235,7 +243,8 @@ void LoadPresetSlot(int slot)
     auto& l = hook::Cfg().light;
     auto tm = Tonemap_Get();
     auto& sim = raw::ui::GetWorldSimTuning();
-    l.mode = rI("Lighting", "Mode", l.mode); g_hwTier = std::clamp(rI("Lighting", "Quality", g_hwTier), 0, 4);
+    l.mode = rI("Lighting", "Mode", l.mode);
+    g_uiState.hwTier = std::clamp(rI("Lighting", "Quality", g_uiState.hwTier), 0, 4);
     l.rtShadows = rI("Lighting", "RtShadows", l.rtShadows) != 0; l.rtSky = rI("Lighting", "RtSky", l.rtSky) != 0;
     l.rtReflect = rI("Lighting", "RtReflect", l.rtReflect) != 0; l.rtOmm = rI("Lighting", "RtOmm", l.rtOmm) != 0;
     l.rtBounce = rF("Lighting", "RtBounce", l.rtBounce); l.rtBounceInterior = rF("Lighting", "RtBounceInterior", l.rtBounceInterior);
@@ -251,30 +260,19 @@ void LoadPresetSlot(int slot)
     sim.combatAiEnabled = rI("WorldSim", "CombatAi", sim.combatAiEnabled) != 0;
     Tonemap_Set(tm);
     hook::LightingApplyTuning();
-    g_statusTag = " [LOADED SLOT " + std::to_string(slot) + "]";
+    g_statusTag = "  [Loaded Slot " + std::to_string(slot) + "]";
     g_savedFrames = 180;
-}
-
-void ApplyHardwareTier(int tier)
-{
-    auto& l = hook::Cfg().light;
-    if (tier == 0) { l.rtShadows = false; l.rtSky = false; l.rtReflect = false; l.clouds = false; l.volumetricFog = false; l.water = false; l.sss = 0.0f; }
-    else if (tier == 1) { l.rtShadows = true; l.rtSky = false; l.rtReflect = false; l.clouds = true; l.volumetricFog = true; l.water = true; l.sss = 0.5f; }
-    else if (tier == 2) { l.rtShadows = true; l.rtSky = true; l.rtReflect = false; l.clouds = true; l.volumetricFog = true; l.water = true; l.sss = 0.8f; }
-    else if (tier == 3) { l.rtShadows = true; l.rtSky = true; l.rtReflect = true; l.rtFar = false; l.clouds = true; l.volumetricFog = true; l.water = true; l.sss = 1.0f; }
-    else { l.rtShadows = true; l.rtSky = true; l.rtReflect = true; l.rtFar = true; l.rtSkin = true; l.rtOmm = true; l.clouds = true; l.volumetricFog = true; l.water = true; l.sss = 1.0f; }
 }
 
 void SaveCurrentConfig()
 {
     const std::string dir = ExeDir();
     if (dir.empty()) return;
-    if (g_tab == 9) {
+    SavePresetFile(dir + "d3d11_proxy.ini", "  [Saved d3d11_proxy.ini + raw_engine.ini]");
+    if (g_tab == 10) {
         CreateDirectoryA((dir + "raw_presets").c_str(), nullptr);
-        SavePresetFile(dir + "raw_presets\\slot_" + std::to_string(g_presetSlot) + ".ini",
-                       (" [SAVED SLOT " + std::to_string(g_presetSlot) + "]").c_str());
-    } else {
-        SavePresetFile(dir + "d3d11_proxy.ini", " [SAVED INI]");
+        SavePresetFile(dir + "raw_presets\\slot_" + std::to_string(g_uiState.presetSlot) + ".ini",
+                       ("  [Saved Slot " + std::to_string(g_uiState.presetSlot) + " + INIs]").c_str());
     }
 }
 
@@ -288,381 +286,7 @@ void ExportCameraRecipe()
     char fname[128];
     std::snprintf(fname, sizeof fname, "\\RAW_%04u%02u%02u_%02u%02u%02u_recipe.ini",
                   st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    SavePresetFile(capDir + fname, " [RECIPE EXPORTED]");
-}
-
-std::string Fmt(const char* f, float v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
-std::string FmtI(const char* f, int v) { char b[64]; std::snprintf(b, sizeof b, f, v); return b; }
-
-void AddToggle(std::vector<raw::ui::StudioRow>& out, const char* lbl, bool v) {
-    raw::ui::StudioRow r; r.label = lbl; r.kind = raw::ui::RowKind::Toggle; r.boolVal = v;
-    r.glyph = v ? raw::ui::VerdictGlyph::FilledDisc : raw::ui::VerdictGlyph::HollowRing;
-    out.push_back(std::move(r));
-}
-void AddSlider(std::vector<raw::ui::StudioRow>& out, const char* lbl, float v, float lo, float hi, const char* fmt) {
-    raw::ui::StudioRow r; r.label = lbl; r.kind = raw::ui::RowKind::Slider;
-    r.valueText = Fmt(fmt, v);
-    r.normVal = (hi > lo) ? std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f) : 0.0f;
-    out.push_back(std::move(r));
-}
-void AddCycle(std::vector<raw::ui::StudioRow>& out, const char* lbl, const std::string& val, bool accent = false) {
-    raw::ui::StudioRow r; r.label = lbl; r.kind = raw::ui::RowKind::Cycle; r.valueText = val;
-    r.glyph = accent ? raw::ui::VerdictGlyph::HalfDisc : raw::ui::VerdictGlyph::FilledDisc;
-    r.activeAccent = accent;
-    out.push_back(std::move(r));
-}
-
-std::vector<raw::ui::StudioRow> BuildRows(int tab)
-{
-    std::vector<raw::ui::StudioRow> rows;
-    const auto& l = hook::Cfg().light;
-    const auto tm = Tonemap_Get();
-    const auto& sim = raw::ui::GetWorldSimTuning();
-
-    if (tab == 0) {
-        AddToggle(rows, "DXR 1.2 Ray-Traced Shadows", l.rtShadows);
-        AddToggle(rows, "RT Sky Visibility & RTAO", l.rtSky);
-        AddToggle(rows, "RT Glossy Reflections", l.rtReflect);
-        AddToggle(rows, "DXR 1.2 Opacity Micromaps", l.rtOmm);
-        AddToggle(rows, "RT Distant Terrain Far-Trace", l.rtFar);
-        AddToggle(rows, "RT Skinned Actors BLAS", l.rtSkin);
-        AddToggle(rows, "ReSTIR Visibility Reuse", l.rtRest);
-        AddSlider(rows, "RT GI Bounce (Exterior)", l.rtBounce, 0.0f, 3.0f, "%.2f");
-        AddSlider(rows, "RT GI Bounce (Interior)", l.rtBounceInterior, 0.0f, 3.0f, "%.2f");
-        AddSlider(rows, "RT Sky Strength", l.rtSkyStrength, 0.0f, 2.0f, "%.2f");
-        AddSlider(rows, "RT Sky Ray Length", l.rtSkyLength, 100.0f, 4000.0f, "%.0f u");
-        AddToggle(rows, "RAWLSS 7.0 Split-Manifold", l.rawlss5);
-        static const char* kDbgNames[] = {"Final", "Cluster-MS69 (40)", "E8-SER-GI (39)", "E8-Clipmap (38)", "E8-NRC-MLP (37)", "Normals", "SunShadow", "MatClass", "4-Quad", "Heatmap", "BloomAudit", "WorldField", "Continuity"};
-        static const int kDbgVals[] = {0, 40, 39, 38, 37, 1, 2, 12, 20, 21, 22, 23, 24};
-        int di = 0; for (int k = 0; k < 13; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
-        AddCycle(rows, "Diagnostic View", kDbgNames[di], di != 0);
-    } else if (tab == 1) {
-        static const char* kSub[3] = {"Off (Stock)", "2x Curved PN-Tri (4x)", "Adaptive 4x->16x"};
-        AddCycle(rows, "Runtime GPU Subdivision", kSub[std::clamp(sim.geomSubdivLevel, 0, 2)], sim.geomSubdivLevel > 0);
-        AddSlider(rows, "PN-Triangle Curvature", sim.geomCurvature, 0.0f, 1.25f, "%.2f");
-        AddSlider(rows, "World Micro-Displacement", sim.geomDisplaceScale, 0.0f, 2.0f, "%.2fx");
-        AddToggle(rows, "Distant LOD Relighting", l.distantLod);
-        AddToggle(rows, "Meshlet Wireframe Audit", sim.geomWireframe);
-        AddToggle(rows, "EnvMap Conductor Split", l.envMap);
-        AddToggle(rows, "GGX Energy-Conserving", l.ggxSpecular);
-        if (TxMode_Get() == 1) {
-            if (auto* pi = PG_GetProxyInterface(); pi && pi->device) {
-                const auto st = raw::tx::GetStats(pi->device);
-                AddCycle(rows, "Live 4x Uplift + DXR Sync",
-                         FmtI("%d meshes | ", int(st.subdivMeshes)) + FmtI("%d draws", int(st.subdivDraws)),
-                         st.subdivMeshes > 0);
-            }
-        }
-        AddCycle(rows, "Asset Hot-Swap (.glb)", "raw_assets\\overrides\\", true);
-    } else if (tab == 2) {
-        AddToggle(rows, "3D Volumetric Clouds", l.clouds);
-        AddSlider(rows, "Cloud Cover", l.cloudCover, 0.0f, 1.0f, "%.2f");
-        AddSlider(rows, "Cloud Density", l.cloudDensity, 0.1f, 2.5f, "%.2f");
-        AddSlider(rows, "Cloud Shadow Strength", l.cloudShadow, 0.0f, 1.0f, "%.2f");
-        AddSlider(rows, "Jet-Stream Wind X", l.cloudWindX, -600.0f, 600.0f, "%.0f");
-        AddSlider(rows, "Jet-Stream Wind Y", l.cloudWindY, -600.0f, 600.0f, "%.0f");
-        AddToggle(rows, "3D Froxel Volumetric Fog", l.volumetricFog);
-        AddToggle(rows, "Fog Replaces Vanilla", l.fogReplacesGame);
-        AddSlider(rows, "Froxel Fog Density", l.fogDensity, 0.0f, 0.0005f, "%.5f");
-        AddSlider(rows, "Mie Phase Anisotropy (g)", l.fogAnisotropy, 0.0f, 0.90f, "%.2f");
-        AddSlider(rows, "Volumetric Sun Shafts", l.fogSunScale, 0.0f, 3.0f, "%.2f");
-    } else if (tab == 3) {
-        static const char* kSeasons[5] = {"Auto", "Spring", "Summer", "Autumn", "Winter"};
-        AddCycle(rows, "World Season", kSeasons[std::clamp(l.season, 0, 4)], l.season != 0);
-        AddToggle(rows, "3D Volumetric Snowpack", sim.snowVolumetric);
-        AddSlider(rows, "Snow Buildup Max Depth", sim.snowMaxDepthU, 4.0f, 48.0f, "%.0f u");
-        AddSlider(rows, "Snow Accumulation Rate", sim.snowAccumRate, 0.0f, 3.0f, "%.2fx");
-        AddSlider(rows, "Avalanche Repose Slope", sim.snowAvalancheAng, 0.20f, 0.75f, "%.2f");
-        AddCycle(rows, "Force Snow Override", g_menuSnow < 0.0f ? "Auto" : Fmt("%.0f%%", g_menuSnow * 100.0f), g_menuSnow >= 0.0f);
-        AddCycle(rows, "Force Rain Override", g_menuRain < 0.0f ? "Auto" : Fmt("%.0f%%", g_menuRain * 100.0f), g_menuRain >= 0.0f);
-        AddSlider(rows, "Surface Wetness", l.wetness, 0.0f, 1.0f, "%.2f");
-        AddSlider(rows, "Surface Puddles", l.puddles, 0.0f, 1.0f, "%.2f");
-        AddSlider(rows, "Surface Snow Cover", l.snow, 0.0f, 1.0f, "%.2f");
-        AddSlider(rows, "Active Rain Ripples", l.rain, 0.0f, 1.0f, "%.2f");
-    } else if (tab == 4) {
-        AddToggle(rows, "DXR 1.2 Physical Water", l.water);
-        AddSlider(rows, "Water Reflections", l.waterReflect, 0.0f, 1.5f, "%.2f");
-        AddSlider(rows, "Underwater Caustics", l.waterCaustics, 0.0f, 3.0f, "%.2f");
-        AddSlider(rows, "Beer-Lambert Absorption", l.waterAbsorb, 0.001f, 0.04f, "%.4f");
-        AddSlider(rows, "Wave Sun Glint", l.waterGlint, 0.0f, 3.0f, "%.2f");
-        AddSlider(rows, "Snell Refraction Blend", l.waterRefract, 0.0f, 1.0f, "%.2f");
-        AddCycle(rows, "Water Diagnostic View", FmtI("View %d", l.waterView), l.waterView != 0);
-    } else if (tab == 5) {
-        AddSlider(rows, "Skin Subsurface Scatter", l.sss, 0.0f, 1.5f, "%.2f");
-        AddSlider(rows, "Skin SSS Radius", l.sssWidth, 0.1f, 2.0f, "%.2f");
-        AddToggle(rows, "2-Bone Terrain Foot IK", sim.ikFootEnabled);
-        AddToggle(rows, "Spine & Head Gaze IK", sim.ikGazeEnabled);
-        AddToggle(rows, "240 Hz XPBD Softbody", sim.softbodyEnabled);
-        AddSlider(rows, "XPBD Spring Stiffness", sim.physicsStiffness, 0.4f, 2.0f, "%.2fx");
-        AddToggle(rows, "Ambient Occlusion", l.ao);
-        AddSlider(rows, "AO Strength", l.aoStrength, 0.0f, 2.0f, "%.2f");
-        AddToggle(rows, "Screen Contact Shadows", l.contactShadows);
-        AddToggle(rows, "Soft Point Shadows", l.softShadows);
-    } else if (tab == 6) {
-        AddToggle(rows, "Custom RawNavGraph Pathing", sim.navCustomEnabled);
-        AddToggle(rows, "Squad Tactical Combat AI", sim.combatAiEnabled);
-        AddToggle(rows, "Precision Timed Parry", sim.timedParryEnabled);
-        AddSlider(rows, "Timed Parry Window", sim.parryWindowMs, 80.0f, 280.0f, "%.0f ms");
-        AddSlider(rows, "Melee Impact Hit-Stop", sim.hitStopMs, 0.0f, 90.0f, "%.0f ms");
-        AddSlider(rows, "Actor Poise / Stagger", sim.poiseScale, 0.5f, 2.0f, "%.2fx");
-        AddToggle(rows, "Weather-Reactive World AI", sim.livingWorldAi);
-        // Live zero-SKSE World Simulation telemetry queried directly from raw_engine.dll (exact ABI match with RawWorldSimTelemetry)!
-        struct WorldSimTelPod {
-            uint32_t simTicks, actorsTracked, navMeshesLoaded, navVertsLoaded, navTrisLoaded;
-            uint8_t  activeDirective, tacticalAction, attackTokensUsed, navReady;
-            float    expectedPayoff, strideDampMult, snowDepthU, windSpeed;
-            float    ambientTempC, coreWarmth, shiverIntensity, staminaRegenMult;
-            float    physicsSubstepMs, acousticRt60Sec, acousticLowPassHz;
-            uint8_t  physicsSubsteps, acousticEnvClass, freezingRisk, marketTier;
-            float    economyBuyMult, lockOnFovDeg, largestSaveMb;
-            uint32_t totalSavesFound;
-            uint8_t  camLockedOn, saveBloatWarn, squadMstComps, squadMstRounds;
-            float    squadSpanLengthU;
-            float    synopticHpa, adaptiveQuality, synopticCloud, synopticRain, synopticSnow, synopticLightning;
-            float    gravityMps2, tideHeightU, tideVelocityMs, springTide01, beaufortScale, swellDirX, swellDirY, simClockSec;
-        };
-        using SimTelFn = int(*)(WorldSimTelPod*);
-        static SimTelFn s_simTel = nullptr;
-        static bool s_simProbed = false;
-        if (!s_simProbed) {
-            s_simProbed = true;
-            if (HMODULE eng = GetModuleHandleA("raw_engine.dll"))
-                s_simTel = reinterpret_cast<SimTelFn>(GetProcAddress(eng, "RAW_GetWorldSimTelemetry"));
-        }
-        WorldSimTelPod wtel{};
-        if (s_simTel && s_simTel(&wtel)) {
-            static const char* kDirs[5] = {"Routine", "SeekShelter", "WarmBrazier", "EquipTorch", "AlertPatrol"};
-            static const char* kActs[4] = {"PressAttack", "FlankCircle", "GuardParry", "Retreat"};
-            static const char* kAcEnv[5] = {"OpenSky", "AlpineValley", "StoneInterior", "CavernVault", "Underwater"};
-            static const char* kMkt[4] = {"Surplus", "Balanced", "Tight", "Crisis"};
-            AddCycle(rows, "Live NavMesh Cache", FmtI("%d cells / ", int(wtel.navMeshesLoaded)) + FmtI("%d tris", int(wtel.navTrisLoaded)), wtel.navReady != 0);
-            AddCycle(rows, "Live Squad & Policy", FmtI("%d actors | ", int(wtel.actorsTracked)) + std::string(kActs[wtel.tacticalAction & 3u]), wtel.actorsTracked > 0);
-            AddCycle(rows, "World Ecosystem", std::string(kDirs[std::min<int>(wtel.activeDirective, 4)]) + Fmt(" | Stride %.2fx", wtel.strideDampMult), true);
-            AddCycle(rows, "Thermal Survival", Fmt("%.1fC | ", wtel.ambientTempC) + Fmt("Warm %.0f%% | ", wtel.coreWarmth) + Fmt("Stam %.2fx", wtel.staminaRegenMult), wtel.freezingRisk != 0);
-            AddCycle(rows, "Physics Substep Gov", FmtI("%dx @ ", int(wtel.physicsSubsteps)) + Fmt("%.2f ms", wtel.physicsSubstepMs), true);
-            AddCycle(rows, "3D Acoustic Reverb", std::string(kAcEnv[std::min<int>(wtel.acousticEnvClass, 4)]) + Fmt(" | RT60 %.2fs", wtel.acousticRt60Sec), true);
-            AddCycle(rows, "Hold Economy & Cam", std::string(kMkt[wtel.marketTier & 3u]) + Fmt(" %.2fx | ", wtel.economyBuyMult) + Fmt("FOV %.0f", wtel.lockOnFovDeg), wtel.camLockedOn != 0);
-            AddCycle(rows, "Squad Boruvka MST", Fmt("%.0f u | ", wtel.squadSpanLengthU) + FmtI("%d grp / ", int(wtel.squadMstComps)) + FmtI("%d rnd", int(wtel.squadMstRounds)), wtel.squadMstComps > 0);
-            AddCycle(rows, "Synoptic Barometer", Fmt("%.1f hPa | ", wtel.synopticHpa) + Fmt("Cld %.0f%% | ", wtel.synopticCloud * 100.0f) + Fmt("R %.0f%%", wtel.synopticRain * 100.0f), wtel.synopticHpa < 1000.0f);
-            AddCycle(rows, "Gravity & Tides", Fmt("%.2fm/s2 | ", wtel.gravityMps2) + Fmt("%+.1fu | ", wtel.tideHeightU) + Fmt("Bft %.1f", wtel.beaufortScale), wtel.springTide01 > 0.70f);
-            AddCycle(rows, "Extremum Quality", Fmt("%.2fx | ", wtel.adaptiveQuality) + Fmt("Snw %.0f%% | ", wtel.synopticSnow * 100.0f) + Fmt("Bolt %.0f%%", wtel.synopticLightning * 100.0f), wtel.adaptiveQuality >= 0.90f);
-            AddCycle(rows, "Save Health Guard", FmtI("%d saves | ", int(wtel.totalSavesFound)) + Fmt("Max %.1f MB", wtel.largestSaveMb) + (wtel.saveBloatWarn ? " [BLOAT]" : " [OK]"), wtel.saveBloatWarn != 0);
-        } else {
-            AddCycle(rows, "Runtime Autonomy", "Zero SKSE / Native raw_engine.dll", true);
-        }
-    } else if (tab == 7) {
-        static const char* kCurves[9] = {"Game", "ACES Fitted", "ReinhardW", "RAW Hybrid", "AgX WideGamut", "GranTurismo", "Lottes", "Hable", "ACES 2.0 CAM"};
-        static const char* kLuts[16] = {"Neutral", "Nordic Film", "Kodak 2383", "Cinema", "Vision3 500T", "Fuji Velvia", "Tarkovsky", "LomoChrome", "Oil Impasto", "Ink Hatch", "Pixel Bayer", "Watercolor", "Sony PVM", "NTSC VHS", "Aerochrome IR", "Trichrome Plate"};
-        AddToggle(rows, "RAW Tonemap & FXAA", tm.enabled);
-        AddCycle(rows, "Display Transform", kCurves[std::clamp(tm.curve, 0, 8)], true);
-        AddCycle(rows, "Film Stock Grade", kLuts[std::clamp(int(tm.x[2] + 0.5f), 0, 15)]);
-        AddSlider(rows, "Exposure Bias (EV)", tm.bias, -2.0f, 2.0f, "%+.2f");
-        AddSlider(rows, "White Balance (Kelvin)", tm.colorTempK, 3500.0f, 9500.0f, "%.0f K");
-        AddSlider(rows, "Oklab Saturation", tm.oklabSat, 0.0f, 2.0f, "%.2fx");
-        AddSlider(rows, "Shadow Lift", tm.shadowLift, -0.15f, 0.15f, "%+.3f");
-        AddSlider(rows, "Highlight Knee", tm.highlightKnee, 0.35f, 1.40f, "%.2f");
-        AddCycle(rows, "3D PNG LUT", FmtI("%d/", tm.lutIndex) + FmtI("%d ", int(Tonemap_LutCount())) + Tonemap_LutName(tm.lutIndex));
-        AddSlider(rows, "3D LUT Strength", tm.lutStrength, 0.0f, 1.0f, "%.2f");
-        AddToggle(rows, "OV1 Film Emulsion", (tm.overlayMask & 1u) != 0u);
-        AddToggle(rows, "OV2 Halation & Streak", (tm.overlayMask & 2u) != 0u);
-        AddToggle(rows, "OV3 Lens Ghosts", (tm.overlayMask & 4u) != 0u);
-        AddToggle(rows, "OV6 Optical Vignette", (tm.overlayMask & 32u) != 0u);
-        AddToggle(rows, "OV7 35mm Film Grain", (tm.overlayMask & 64u) != 0u);
-        AddToggle(rows, "OV9 RCAS Sharpen", (tm.overlayMask & 256u) != 0u);
-    } else if (tab == 8) {
-        static const char* kSensors[4] = {"APS-C 24mm", "35mm Full-Frame", "MF 645 44mm", "MF 6x7 70mm"};
-        static const char* kShapes[7]  = {"5-Blade", "6-Blade", "7-Blade", "9-Blade", "Circular", "Anamorphic 2x", "Petzval"};
-        static const char* kCamModes[6] = {"Cinema Prime", "Tilt-Shift", "ARPG Isometric", "Anamorphic 2.39", "Petzval Swirl", "Vertical Rise"};
-        AddToggle(rows, "Physical Thin-Lens DoF", l.dof);
-        AddCycle(rows, "Sensor Format", kSensors[std::clamp(l.dofSensor, 0, 3)]);
-        AddSlider(rows, "Focal Length", l.dofFocalMm, 24.0f, 200.0f, "%.0f mm");
-        AddSlider(rows, "Aperture f-Stop", l.dofFStop, 1.4f, 16.0f, "f/%.1f");
-        AddCycle(rows, "Aperture Blade Shape", kShapes[std::clamp(l.dofBokehShape, 0, 6)]);
-        AddSlider(rows, "Bokeh Max Radius", l.dofRadius, 2.0f, 18.0f, "%.1f px");
-        AddSlider(rows, "Far-Plane Scale", l.dofFarScale, 0.0f, 1.5f, "%.2fx");
-        AddSlider(rows, "Near-Plane Scale", l.dofNearScale, 0.0f, 1.5f, "%.2fx");
-        AddSlider(rows, "Focus Pull Speed", l.dofFocusSpeed, 0.02f, 0.30f, "%.2f");
-        AddCycle(rows, "Camera Perspective", kCamModes[std::clamp(l.cameraMode, 0, 5)], l.cameraMode != 0);
-        AddToggle(rows, "Weather Lens Optics", l.weatherLens);
-    } else {
-        static const char* kTiers[5] = {"Low (Raster)", "Medium (RT Sun)", "High (RT GI)", "Ultra (Full RT)", "Overdrive (Max)"};
-        static const char* kDlss[6] = {"Off (FXAA+CAS)", "DLAA Transformer", "DLSS RayRecon", "DLSS Quality", "DLSS Balanced", "DLSS Perf"};
-        AddCycle(rows, "Hardware Tier Preset", kTiers[std::clamp(g_hwTier, 0, 4)], true);
-        AddCycle(rows, "NVIDIA Streamline", kDlss[std::clamp(raw::bridge::StreamlineHost::Get().GetMode(), 0, 5)]);
-        AddToggle(rows, "NVIDIA Reflex Low-Latency", raw::bridge::StreamlineHost::Get().GetReflex());
-        AddToggle(rows, "RAW GPU Neural Vibrance", raw::bridge::StreamlineHost::Get().GetDeepDvc());
-        AddCycle(rows, "User Preset Slot", FmtI("Slot %d  (S=Save | L=Load)", g_presetSlot), true);
-        AddToggle(rows, "Studio Dark Ground", sim.darkTheme);
-        AddToggle(rows, "Reduced Motion Mode", sim.reducedMotion);
-        AddCycle(rows, "Live Shader Target", kLiveShaderPasses[std::clamp(g_liveShaderPass, 0, 7)], true);
-        AddCycle(rows, "Live Shader Language", g_liveShaderGlsl ? "GLSL 450 (Vulkan/SPIR-V)" : "HLSL 2021 (SM 6.6+)", g_liveShaderGlsl);
-        AddCycle(rows, "Compile Clipboard -> Live", "Press Enter / Click (Zero Disk)", true);
-        AddCycle(rows, "Live Shader Lab Status", HotReload_LiveStatus(), true);
-    }
-    return rows;
-}
-
-void ApplyRowEdit(int tab, int row, int dir, bool hasDirectNorm, float directNorm, float fineMult)
-{
-    auto& l = hook::Cfg().light;
-    auto tm = Tonemap_Get();
-    auto& sim = raw::ui::GetWorldSimTuning();
-    bool tmDirty = false;
-    const float step = float(dir) * fineMult;
-
-    auto setF = [&](float& v, float lo, float hi, float delta) {
-        v = hasDirectNorm ? std::clamp(lo + directNorm * (hi - lo), lo, hi)
-                          : std::clamp(v + step * delta, lo, hi);
-    };
-
-    if (tab == 0) {
-        switch (row) {
-        case 0: l.rtShadows = !l.rtShadows; break;
-        case 1: l.rtSky = !l.rtSky; break;
-        case 2: l.rtReflect = !l.rtReflect; break;
-        case 3: l.rtOmm = !l.rtOmm; break;
-        case 4: l.rtFar = !l.rtFar; break;
-        case 5: l.rtSkin = !l.rtSkin; break;
-        case 6: l.rtRest = !l.rtRest; break;
-        case 7: setF(l.rtBounce, 0.0f, 3.0f, 0.10f); break;
-        case 8: setF(l.rtBounceInterior, 0.0f, 3.0f, 0.10f); break;
-        case 9: setF(l.rtSkyStrength, 0.0f, 2.0f, 0.05f); break;
-        case 10: setF(l.rtSkyLength, 100.0f, 4000.0f, 150.0f); break;
-        case 11: l.rawlss5 = !l.rawlss5; break;
-        case 12: {
-            static const int kDbgVals[13] = {0, 40, 39, 38, 37, 1, 2, 12, 20, 21, 22, 23, 24};
-            int di = 0; for (int k = 0; k < 13; ++k) if (kDbgVals[k] == l.view) { di = k; break; }
-            l.view = kDbgVals[(di + 13 + (dir ? dir : 1)) % 13];
-            break;
-        }
-        }
-    } else if (tab == 1) {
-        switch (row) {
-        case 0: sim.geomSubdivLevel = (sim.geomSubdivLevel + 3 + (dir ? dir : 1)) % 3; break;
-        case 1: setF(sim.geomCurvature, 0.0f, 1.25f, 0.05f); break;
-        case 2: setF(sim.geomDisplaceScale, 0.0f, 2.0f, 0.10f); break;
-        case 3: l.distantLod = !l.distantLod; break;
-        case 4: sim.geomWireframe = !sim.geomWireframe; l.view = sim.geomWireframe ? 22 : 0; break;
-        case 5: l.envMap = !l.envMap; break;
-        case 6: l.ggxSpecular = !l.ggxSpecular; break;
-        }
-    } else if (tab == 2) {
-        switch (row) {
-        case 0: l.clouds = !l.clouds; break;
-        case 1: setF(l.cloudCover, 0.0f, 1.0f, 0.05f); break;
-        case 2: setF(l.cloudDensity, 0.1f, 2.5f, 0.10f); break;
-        case 3: setF(l.cloudShadow, 0.0f, 1.0f, 0.05f); break;
-        case 4: setF(l.cloudWindX, -600.0f, 600.0f, 40.0f); break;
-        case 5: setF(l.cloudWindY, -600.0f, 600.0f, 40.0f); break;
-        case 6: l.volumetricFog = !l.volumetricFog; break;
-        case 7: l.fogReplacesGame = !l.fogReplacesGame; break;
-        case 8: setF(l.fogDensity, 0.0f, 0.0005f, 0.00002f); break;
-        case 9: setF(l.fogAnisotropy, 0.0f, 0.90f, 0.05f); break;
-        case 10: setF(l.fogSunScale, 0.0f, 3.0f, 0.15f); break;
-        }
-    } else if (tab == 3) {
-        const int d = dir ? dir : 1;
-        switch (row) {
-        case 0: l.season = (l.season + 5 + d) % 5; break;
-        case 1: sim.snowVolumetric = !sim.snowVolumetric; break;
-        case 2: setF(sim.snowMaxDepthU, 4.0f, 48.0f, 2.0f); break;
-        case 3: setF(sim.snowAccumRate, 0.0f, 3.0f, 0.15f); break;
-        case 4: setF(sim.snowAvalancheAng, 0.20f, 0.75f, 0.04f); break;
-        case 5: g_menuSnow = g_menuSnow < 0.0f ? (d > 0 ? 0.5f : 1.0f) : (g_menuSnow + d * 0.25f < 0.0f ? -1.0f : std::min(1.0f, g_menuSnow + d * 0.25f));
-                WeatherDrive_SetTest(g_menuRain, g_menuSnow); break;
-        case 6: g_menuRain = g_menuRain < 0.0f ? (d > 0 ? 0.5f : 1.0f) : (g_menuRain + d * 0.25f < 0.0f ? -1.0f : std::min(1.0f, g_menuRain + d * 0.25f));
-                WeatherDrive_SetTest(g_menuRain, g_menuSnow); break;
-        case 7: setF(l.wetness, 0.0f, 1.0f, 0.08f); break;
-        case 8: setF(l.puddles, 0.0f, 1.0f, 0.08f); break;
-        case 9: setF(l.snow, 0.0f, 1.0f, 0.08f); break;
-        case 10: setF(l.rain, 0.0f, 1.0f, 0.08f); break;
-        }
-    } else if (tab == 4) {
-        switch (row) {
-        case 0: l.water = !l.water; break;
-        case 1: setF(l.waterReflect, 0.0f, 1.5f, 0.08f); break;
-        case 2: setF(l.waterCaustics, 0.0f, 3.0f, 0.10f); break;
-        case 3: setF(l.waterAbsorb, 0.001f, 0.04f, 0.002f); break;
-        case 4: setF(l.waterGlint, 0.0f, 3.0f, 0.10f); break;
-        case 5: setF(l.waterRefract, 0.0f, 1.0f, 0.05f); break;
-        case 6: l.waterView = (l.waterView + 6 + (dir ? dir : 1)) % 6; break;
-        }
-    } else if (tab == 5) {
-        switch (row) {
-        case 0: setF(l.sss, 0.0f, 1.5f, 0.10f); break;
-        case 1: setF(l.sssWidth, 0.1f, 2.0f, 0.10f); break;
-        case 2: sim.ikFootEnabled = !sim.ikFootEnabled; break;
-        case 3: sim.ikGazeEnabled = !sim.ikGazeEnabled; break;
-        case 4: sim.softbodyEnabled = !sim.softbodyEnabled; break;
-        case 5: setF(sim.physicsStiffness, 0.4f, 2.0f, 0.10f); break;
-        case 6: l.ao = !l.ao; break;
-        case 7: setF(l.aoStrength, 0.0f, 2.0f, 0.08f); break;
-        case 8: l.contactShadows = !l.contactShadows; break;
-        case 9: l.softShadows = !l.softShadows; break;
-        }
-    } else if (tab == 6) {
-        switch (row) {
-        case 0: sim.navCustomEnabled = !sim.navCustomEnabled; break;
-        case 1: sim.combatAiEnabled = !sim.combatAiEnabled; break;
-        case 2: sim.timedParryEnabled = !sim.timedParryEnabled; break;
-        case 3: setF(sim.parryWindowMs, 80.0f, 280.0f, 10.0f); break;
-        case 4: setF(sim.hitStopMs, 0.0f, 90.0f, 5.0f); break;
-        case 5: setF(sim.poiseScale, 0.5f, 2.0f, 0.10f); break;
-        case 6: sim.livingWorldAi = !sim.livingWorldAi; break;
-        }
-    } else if (tab == 7) {
-        const int d = dir ? dir : 1;
-        const int lutN = int(Tonemap_LutCount()) + 1;
-        switch (row) {
-        case 0: tm.enabled = !tm.enabled; tmDirty = true; break;
-        case 1: tm.curve = (tm.curve + 9 + d) % 9; tmDirty = true; break;
-        case 2: tm.x[2] = float((std::clamp(int(tm.x[2] + 0.5f), 0, 15) + 16 + d) % 16); tmDirty = true; break;
-        case 3: setF(tm.bias, -2.0f, 2.0f, 0.10f); tmDirty = true; break;
-        case 4: setF(tm.colorTempK, 3500.0f, 9500.0f, 150.0f); tmDirty = true; break;
-        case 5: setF(tm.oklabSat, 0.0f, 2.0f, 0.05f); tmDirty = true; break;
-        case 6: setF(tm.shadowLift, -0.15f, 0.15f, 0.01f); tmDirty = true; break;
-        case 7: setF(tm.highlightKnee, 0.35f, 1.40f, 0.04f); tmDirty = true; break;
-        case 8: tm.lutIndex = (tm.lutIndex + lutN + d) % lutN; tmDirty = true; break;
-        case 9: setF(tm.lutStrength, 0.0f, 1.0f, 0.05f); tmDirty = true; break;
-        case 10: tm.overlayMask ^= 1u; tmDirty = true; break;
-        case 11: tm.overlayMask ^= 2u; tmDirty = true; break;
-        case 12: tm.overlayMask ^= 4u; tmDirty = true; break;
-        case 13: tm.overlayMask ^= 32u; tmDirty = true; break;
-        case 14: tm.overlayMask ^= 64u; tmDirty = true; break;
-        case 15: tm.overlayMask ^= 256u; tmDirty = true; break;
-        }
-    } else if (tab == 8) {
-        const int d = dir ? dir : 1;
-        switch (row) {
-        case 0: l.dof = !l.dof; break;
-        case 1: l.dofSensor = (l.dofSensor + 4 + d) % 4; break;
-        case 2: setF(l.dofFocalMm, 24.0f, 200.0f, 5.0f); break;
-        case 3: setF(l.dofFStop, 1.4f, 16.0f, 0.2f); break;
-        case 4: l.dofBokehShape = (l.dofBokehShape + 7 + d) % 7; break;
-        case 5: setF(l.dofRadius, 2.0f, 18.0f, 0.5f); break;
-        case 6: setF(l.dofFarScale, 0.0f, 1.5f, 0.08f); break;
-        case 7: setF(l.dofNearScale, 0.0f, 1.5f, 0.08f); break;
-        case 8: setF(l.dofFocusSpeed, 0.02f, 0.30f, 0.02f); break;
-        case 9: l.cameraMode = (l.cameraMode + 6 + d) % 6; break;
-        case 10: l.weatherLens = !l.weatherLens; break;
-        }
-    } else {
-        const int d = dir ? dir : 1;
-        switch (row) {
-        case 0: g_hwTier = (g_hwTier + 5 + d) % 5; ApplyHardwareTier(g_hwTier); break;
-        case 1: raw::bridge::StreamlineHost::Get().SetMode((raw::bridge::StreamlineHost::Get().GetMode() + 6 + d) % 6); break;
-        case 2: raw::bridge::StreamlineHost::Get().SetReflex(!raw::bridge::StreamlineHost::Get().GetReflex()); break;
-        case 3: raw::bridge::StreamlineHost::Get().SetDeepDvc(!raw::bridge::StreamlineHost::Get().GetDeepDvc()); break;
-        case 4: g_presetSlot = ((g_presetSlot - 1 + 5 + d) % 5) + 1; break;
-        case 5: sim.darkTheme = !sim.darkTheme; break;
-        case 6: sim.reducedMotion = !sim.reducedMotion; break;
-        case 7: g_liveShaderPass = (g_liveShaderPass + 8 + d) % 8; break;
-        case 8: g_liveShaderGlsl = !g_liveShaderGlsl; break;
-        case 9: SubmitClipboardLiveShader(); break;
-        }
-    }
-    if (tmDirty) Tonemap_Set(tm);
-    hook::LightingApplyTuning();
+    SavePresetFile(capDir + fname, "  [Recipe Exported]");
 }
 
 } // namespace
@@ -699,7 +323,6 @@ extern "C" __declspec(dllexport) void PG_GetCombatInput(uint32_t* outFlags)
 
 void Overlay_Draw()
 {
-    // Frame-time EMA update
     float dtSec = 0.016f;
     if (!g_qpcFreq.QuadPart) {
         QueryPerformanceFrequency(&g_qpcFreq);
@@ -716,11 +339,22 @@ void Overlay_Draw()
     }
     if (g_savedFrames > 0) --g_savedFrames;
 
+    OverlaySyncInitialTier(g_uiState);
     EnsureWndProcHook();
     const bool wasMenuOpen = g_menuOpen;
     g_lastInput = g_input.Poll(g_hookHwnd, g_menuOpen, dtSec);
     if (g_lastInput.toggleStudio) { g_menuOpen = !g_menuOpen; }
     if (g_menuOpen && g_lastInput.back) { g_menuOpen = false; }
+
+    if (g_lastInput.cyclePreset) {
+        OverlayApplyTierPreset((g_uiState.hwTier + 1) % 5, g_uiState, g_statusTag);
+        g_savedFrames = 180;
+    } else if (g_lastInput.directPreset >= 0) {
+        OverlayApplyTierPreset(g_lastInput.directPreset, g_uiState, g_statusTag);
+        g_savedFrames = 180;
+    }
+    if (g_lastInput.reloadShaders) ForceReloadShadersAndInis();
+
     if (g_menuOpen && !wasMenuOpen) {
         ClipCursor(nullptr);
         int sc = ShowCursor(TRUE);
@@ -733,11 +367,11 @@ void Overlay_Draw()
             SetCursorPos(pt.x, pt.y);
         }
         g_lastInput = g_input.Poll(g_hookHwnd, g_menuOpen, 0.001f);
-        Log("[Overlay] RAW Studio UI opened (F10) - cursor unlocked");
+        Log("[Overlay] RAW Studio UI opened (F10/End) - cursor unlocked");
     } else if (!g_menuOpen && wasMenuOpen) {
         int sc = ShowCursor(FALSE);
         while (sc >= 0 && sc < 32) sc = ShowCursor(FALSE);
-        Log("[Overlay] RAW Studio UI closed (F10) - gameplay cursor restored");
+        Log("[Overlay] RAW Studio UI closed (F10/End) - gameplay cursor restored");
     }
     if (g_menuOpen) {
         ClipCursor(nullptr);
@@ -780,23 +414,27 @@ void Overlay_Draw()
     bool needUpload = false;
 
     if (drawStudio) {
-        auto rows = BuildRows(g_tab);
+        auto rows = OverlayBuildRows(g_tab, g_uiState);
         const int nRows = int(rows.size());
         auto& sim = raw::ui::GetWorldSimTuning();
 
-        // Hit-test mouse input against stable landmarks
         const auto hit = g_studio.HitTest(panelX, panelY, maxW, maxH, g_lastInput, nRows, g_scroll);
+        if (hit.cyclePresetClicked) {
+            OverlayApplyTierPreset((g_uiState.hwTier + 1) % 5, g_uiState, g_statusTag);
+            g_savedFrames = 180;
+        }
+        if (hit.reloadClicked) ForceReloadShadersAndInis();
         if (hit.toggleThemeClicked || g_lastInput.toggleTheme) sim.darkTheme = !sim.darkTheme;
         if (hit.toggleMotionClicked) sim.reducedMotion = !sim.reducedMotion;
         if (hit.saveClicked || g_lastInput.save) SaveCurrentConfig();
-        if (g_lastInput.load) LoadPresetSlot(g_presetSlot);
+        if (g_lastInput.load) LoadPresetSlot(g_uiState.presetSlot);
         if (hit.exportClicked || g_lastInput.exportRecipe) ExportCameraRecipe();
 
         if (hit.clickedTab >= 0) { g_tab = hit.clickedTab; g_sel = 0; g_scroll = 0; }
         if (g_lastInput.nextTab) { g_tab = (g_tab + 1) % raw::ui::RawStudioUi::kDomainCount; g_sel = 0; g_scroll = 0; }
         if (g_lastInput.prevTab) { g_tab = (g_tab + raw::ui::RawStudioUi::kDomainCount - 1) % raw::ui::RawStudioUi::kDomainCount; g_sel = 0; g_scroll = 0; }
 
-        rows = BuildRows(g_tab);
+        rows = OverlayBuildRows(g_tab, g_uiState);
         const int curRows = int(rows.size());
         g_sel = std::clamp(g_sel, 0, std::max(curRows - 1, 0));
 
@@ -805,20 +443,23 @@ void Overlay_Draw()
         }
         if (g_lastInput.up && curRows > 0)   g_sel = (g_sel + curRows - 1) % curRows;
         if (g_lastInput.down && curRows > 0) g_sel = (g_sel + 1) % curRows;
+        if (g_sel < g_scroll) g_scroll = g_sel;
+        if (g_sel >= g_scroll + 14) g_scroll = g_sel - 13;
 
+        const StudioRowCallbacks cb{&SaveCurrentConfig, &LoadPresetSlot, &ForceReloadShadersAndInis, &SubmitClipboardLiveShader};
         const float fine = g_lastInput.fineMod ? 0.25f : (g_lastInput.coarseMod ? 2.5f : 1.0f);
         if (hit.sliderDragged && hit.clickedRow >= 0 && hit.clickedRow < curRows) {
             g_sel = hit.clickedRow;
             if (rows[size_t(g_sel)].kind == raw::ui::RowKind::Slider) {
-                ApplyRowEdit(g_tab, g_sel, 0, true, hit.sliderNorm, 1.0f);
+                OverlayApplyRowEdit(g_tab, g_sel, 0, true, hit.sliderNorm, 1.0f, g_uiState, cb, g_statusTag, g_savedFrames);
             }
         } else if (hit.clickedRow >= 0 && hit.clickedRow < curRows) {
             g_sel = hit.clickedRow;
-            ApplyRowEdit(g_tab, g_sel, 1, false, 0.0f, fine);
+            OverlayApplyRowEdit(g_tab, g_sel, 1, false, 0.0f, fine, g_uiState, cb, g_statusTag, g_savedFrames);
         } else if (g_lastInput.left) {
-            ApplyRowEdit(g_tab, g_sel, -1, false, 0.0f, fine);
+            OverlayApplyRowEdit(g_tab, g_sel, -1, false, 0.0f, fine, g_uiState, cb, g_statusTag, g_savedFrames);
         } else if (g_lastInput.right || g_lastInput.confirm) {
-            ApplyRowEdit(g_tab, g_sel, 1, false, 0.0f, fine);
+            OverlayApplyRowEdit(g_tab, g_sel, 1, false, 0.0f, fine, g_uiState, cb, g_statusTag, g_savedFrames);
         }
         if (hit.wheelClicked) {
             auto tm = Tonemap_Get();
@@ -827,18 +468,17 @@ void Overlay_Draw()
             Tonemap_Set(tm);
         }
 
-        // Refresh rows after edits and build live telemetry snapshot
-        rows = BuildRows(g_tab);
+        rows = OverlayBuildRows(g_tab, g_uiState);
         const auto& l = hook::Cfg().light;
         const auto tm = Tonemap_Get();
         raw::ui::StudioTelemetry tel{};
         tel.fps = g_emaMs > 0.1f ? 1000.0f / g_emaMs : 0.0f;
         tel.frameMs = g_emaMs;
-        tel.bridgeReady = hook::Bridge() && hook::Bridge()->Ready();
+        tel.bridgeReady = l.mode > 0 && hook::Bridge() && hook::Bridge()->Ready();
         tel.sm69Active = true;
         tel.rawlssActive = l.rawlss5;
         tel.rtActive = l.rtShadows;
-        tel.hwTier = g_hwTier;
+        tel.hwTier = g_uiState.hwTier;
         tel.statusMessage = g_savedFrames ? g_statusTag : std::string();
         tel.colorTempK = tm.colorTempK;
         tel.oklabSat = tm.oklabSat;
@@ -850,7 +490,6 @@ void Overlay_Draw()
         tel.shadowLift = tm.shadowLift;
         tel.snowDepthAvgU = l.snow * sim.snowMaxDepthU;
 
-        // Tick Sovereign Zero-SKSE RawScriptVm & surface live bytecode throughput
         static float s_scriptSimSec = 0.0f;
         s_scriptSimSec += dtSec;
         static const std::string s_scriptDir = ExeDir() + "raw_scripts";
@@ -859,19 +498,19 @@ void Overlay_Draw()
         RAW_ScriptVmGetTelemetry(&vmTel);
         if (tel.statusMessage.empty()) {
             char vmBuf[96]{};
-            std::snprintf(vmBuf, sizeof vmBuf, " [RawScriptVM: %.0f Mops/s | %u ent]", vmTel.benchMopsPerSec, vmTel.activeEntities);
+            std::snprintf(vmBuf, sizeof vmBuf, "  [RawScriptVM %.0f Mops/s]", vmTel.benchMopsPerSec);
             tel.statusMessage = vmBuf;
         }
 
-        // Dirty-state Studio panel cache: only rasterize 1520x860 ClearType+SDF panel when state or 4Hz telemetry changes;
-        // on pure cursor movement frames, memcpy cached panel + draw crisp 26px AA cursor in <0.12 ms (130x faster!).
         static std::vector<uint8_t> s_cachedBasePx;
         static uint32_t s_cachedW = 0, s_cachedH = 0;
         static uint64_t s_cachedKey = 0;
         static uint32_t s_uiFrameCounter = 0;
         ++s_uiFrameCounter;
         const bool anyUiEdit = (hit.clickedTab >= 0 || hit.clickedRow >= 0 || hit.sliderDragged || hit.wheelClicked ||
+                                hit.cyclePresetClicked || hit.reloadClicked ||
                                 hit.toggleThemeClicked || hit.toggleMotionClicked || hit.saveClicked || hit.exportClicked ||
+                                g_lastInput.cyclePreset || g_lastInput.directPreset >= 0 || g_lastInput.reloadShaders ||
                                 g_lastInput.nextTab || g_lastInput.prevTab || g_lastInput.up || g_lastInput.down ||
                                 g_lastInput.left || g_lastInput.right || g_lastInput.confirm || g_lastInput.wheelDelta != 0);
         uint64_t stateKey = 1469598103934665603ULL;
@@ -880,7 +519,8 @@ void Overlay_Draw()
         mixKey(uint64_t(g_tab)); mixKey(uint64_t(g_sel));
         mixKey(uint64_t(hit.hoveredRow + 2)); mixKey(uint64_t(hit.hoveredTab + 2));
         mixKey(uint64_t(g_scroll)); mixKey(uint64_t(sim.darkTheme ? 1 : 0));
-        mixKey(uint64_t(s_uiFrameCounter / 20u));  // refresh FPS readout smoothly at ~4 Hz
+        mixKey(uint64_t(g_uiState.hwTier));
+        mixKey(uint64_t(s_uiFrameCounter / 20u));
         if (anyUiEdit || s_cachedBasePx.empty() || stateKey != s_cachedKey) {
             raw::ui::InputNavFrame offscreenCursor = g_lastInput;
             offscreenCursor.mouseX = -100;

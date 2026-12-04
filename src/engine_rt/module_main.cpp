@@ -37,6 +37,7 @@
 #include "rt_engine_health.h"
 #include "rt_forensics.h"
 #include "rt_frame_governor.h"
+#include "rt_gui_bridge.h"
 #include "rt_hotkey_router.h"
 #include "rt_live_config.h"
 #include "rt_live_dashboard.h"
@@ -443,6 +444,7 @@ extern "C" __declspec(dllexport) void RAW_ModuleStart(SB::Proxy::ProxyInterface*
         Log("%s", raw::rt::MovementCombatInit(g_img).c_str());
     }
     Log("%s", raw::rt::LiveConfigInit(g_dir + "raw_engine.ini", g_out + "\\live_status_dump.txt").c_str());
+    raw::rt::GuiBridgeBind(&g_img, &g_refs, g_dir + "raw_engine.ini");
     Log("%s", raw::rt::CrashForensicsInit(g_img, g_dir, g_out).c_str());
     Log("%s", raw::rt::SavePapyrusGuardInit().c_str());
     Log("%s", raw::rt::ModLoadAuditInit(g_dir).c_str());

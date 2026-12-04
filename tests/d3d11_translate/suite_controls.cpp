@@ -100,6 +100,77 @@ void RunControls(const Opts& o, Tally& t)
         t.Add(uavOk && outVal == 52u && stUav.debugErrors == 0, "uav_table_and_immutable_cb_dedup", ud);
     }
 
+    // v7.5.0 ID3D10Multithread COM subobject + OM/RS redundant-bind deduplication parity check:
+    {
+        raw::tx::CreateParams cp{};
+        cp.warp = !o.hardware;
+        cp.debugLayer = !o.noDebug;
+        ComPtr<ID3D11Device> dev;
+        ComPtr<ID3D11DeviceContext> ctx;
+        bool mtOk = SUCCEEDED(raw::tx::CreateDevice(cp, &dev, &ctx));
+        raw::tx::Stats stMt{};
+        if (mtOk) {
+            ComPtr<ID3D10Multithread> mtDev, mtCtx;
+            ComPtr<ID3D11Device> roundTripDev;
+            mtOk = SUCCEEDED(dev.As(&mtDev)) && SUCCEEDED(ctx.As(&mtCtx)) &&
+                   mtDev.Get() == mtCtx.Get() &&
+                   mtDev->GetMultithreadProtected() == FALSE &&
+                   mtDev->SetMultithreadProtected(TRUE) == FALSE &&
+                   mtCtx->GetMultithreadProtected() == TRUE &&
+                   SUCCEEDED(mtDev.As(&roundTripDev)) && roundTripDev.Get() == dev.Get();
+            if (mtOk) {
+                mtDev->Enter();
+                mtCtx->Enter();
+                mtCtx->Leave();
+                mtDev->Leave();
+                mtDev->SetMultithreadProtected(FALSE);
+            }
+            D3D11_BLEND_DESC bd{};
+            bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            D3D11_DEPTH_STENCIL_DESC dsd{};
+            dsd.DepthEnable = TRUE; dsd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dsd.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+            D3D11_RASTERIZER_DESC rsd{};
+            rsd.FillMode = D3D11_FILL_SOLID; rsd.CullMode = D3D11_CULL_NONE; rsd.DepthClipEnable = TRUE; rsd.ScissorEnable = TRUE;
+            ComPtr<ID3D11BlendState> bs;
+            ComPtr<ID3D11DepthStencilState> dss;
+            ComPtr<ID3D11RasterizerState> rss;
+            dev->CreateBlendState(&bd, &bs);
+            dev->CreateDepthStencilState(&dsd, &dss);
+            dev->CreateRasterizerState(&rsd, &rss);
+            const float bf[4] = {0.25f, 0.5f, 0.75f, 1.0f};
+            const D3D11_VIEWPORT vp{0.0f, 0.0f, 32.0f, 32.0f, 0.0f, 1.0f};
+            const D3D11_RECT sc{0, 0, 32, 32};
+            for (int iter = 0; iter < 8; ++iter) {
+                ctx->OMSetBlendState(bs.Get(), bf, 0xFFFFFFFFu);
+                ctx->OMSetDepthStencilState(dss.Get(), 3u);
+                ctx->RSSetState(rss.Get());
+                ctx->RSSetViewports(1, &vp);
+                ctx->RSSetScissorRects(1, &sc);
+            }
+            ComPtr<ID3D11BlendState> gotBs;
+            float gotBf[4]{};
+            UINT gotMask = 0, gotRef = 0, gotVpN = 1, gotScN = 1;
+            ComPtr<ID3D11DepthStencilState> gotDs;
+            ComPtr<ID3D11RasterizerState> gotRs;
+            D3D11_VIEWPORT gotVp{};
+            D3D11_RECT gotSc{};
+            ctx->OMGetBlendState(&gotBs, gotBf, &gotMask);
+            ctx->OMGetDepthStencilState(&gotDs, &gotRef);
+            ctx->RSGetState(&gotRs);
+            ctx->RSGetViewports(&gotVpN, &gotVp);
+            ctx->RSGetScissorRects(&gotScN, &gotSc);
+            mtOk = mtOk && gotBs.Get() == bs.Get() && gotDs.Get() == dss.Get() && gotRs.Get() == rss.Get() &&
+                   gotRef == 3u && std::fabs(gotBf[1] - 0.5f) < 1e-6f && gotVp.Width == 32.0f && gotSc.right == 32;
+            ctx->ClearState();
+            ctx->Flush();
+            stMt = raw::tx::GetStats(dev.Get());
+        }
+        char mtd[160];
+        snprintf(mtd, sizeof(mtd), "ID3D10Multithread QI + 8x OM/RS redundant state binds -> ok=%d, debugErr=%llu, unsupported=%llu",
+                 int(mtOk), (unsigned long long)stMt.debugErrors, (unsigned long long)stMt.unsupportedCalls);
+        t.Add(mtOk && stMt.debugErrors == 0 && stMt.unsupportedCalls == 0, "multithread_qi_and_om_rs_dedup", mtd);
+    }
+
     // Live format-preserving 1->4 curved PN-Triangle GPU subdivision test (runs TxSubdiv.hlsl on WARP/HW):
     auto renderDome = [&](bool enableSubdiv, Image& outImg, raw::tx::Stats& outSt) -> bool {
         raw::tx::CreateParams cp{};

@@ -136,9 +136,9 @@ void RawInputEngine::OnMouseButton(int button, bool down) {
 
 const char* RawInputEngine::FooterHint() const {
     if (m_activeDevice == InputDevice::Gamepad) {
-        return "LB/RB: Domain | D-Pad/Stick: Tune | LT: Fine | A: Toggle | Y: Save | X: Load | RS: Theme | LB+RB+Start: Close";
+        return "LB/RB: Tab  D-Pad/Stick: Tune  LT: Fine  A: Toggle  Y: Save  X: Load  RS: Theme  LB+RB+Start: Close";
     }
-    return "Mouse Click/Drag or Arrows: Tune | Tab/PgUp/PgDn: Domain | Shift: Fine | S: Save | L: Load | T: Theme | F10/Esc: Close";
+    return "Click/Drag or Arrows: Tune  Tab: Domain  F6/Q: Preset  F5-F9: Tier 0-4  R: Reload  S: Save  F10/End: Close";
 }
 
 InputNavFrame RawInputEngine::Poll(void* hwndVoid, bool uiCapturing, float dtSec) {
@@ -240,6 +240,14 @@ InputNavFrame RawInputEngine::Poll(void* hwndVoid, bool uiCapturing, float dtSec
         f.load         = m_kLoad.Update(KeyDown('L') || ((btns & kPadX) != 0), dt, false);
         f.exportRecipe = m_kExport.Update(KeyDown('P') || ((btns & kPadBack) != 0), dt, false);
         f.toggleTheme  = m_kTheme.Update(KeyDown('T') || ((btns & kPadRThumb) != 0), dt, false);
+        f.cyclePreset  = m_kPreset.Update(KeyDown(VK_F6) || KeyDown('Q'), dt, false);
+        f.reloadShaders= m_kReload.Update(KeyDown('R'), dt, false);
+        if (KeyDown(VK_F5))      f.directPreset = 0;
+        else if (KeyDown(VK_F7)) f.directPreset = 2;
+        else if (KeyDown(VK_F8)) f.directPreset = 3;
+        else if (KeyDown(VK_F9)) f.directPreset = 4;
+    } else if (appFocused) {
+        f.cyclePreset = m_kPreset.Update(KeyDown(VK_F6) && !ctrl && !shift, dt, false);
     }
 
     // 5. Gameplay combat/action signals (exposed to raw_engine.dll even when menu is closed)

@@ -273,6 +273,8 @@ std::string ViewJson();
 bool ApplyCameraSweepStep(float dYawRad, float dPitchRad, float dFwdUnits);
 bool SetPlayerPose(float x, float y, float z, float pitchRad, float yawRad);
 bool SetGameHour(float hour);
+bool SetTimeScale(float scale);
+bool SetCameraFov(float worldFovDeg, float firstPersonFovDeg);
 bool IsMenuPausedOrModal() noexcept;
 bool IsCameraSweepActive() noexcept;
 void SetCameraSweepActiveFlag(bool active) noexcept;

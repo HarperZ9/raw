@@ -31,22 +31,25 @@ Part of THE PLAYGROUND ([harperz9.github.io/playground/](https://harperz9.github
 
 1. Disable or remove conflicting graphics wrappers: **ENBSeries** (`d3d11.dll`, `d3dcompiler_46e.dll`), **Community Shaders**, **DXVK**, and **D3D11 ReShade**.
 2. Extract the release archive into your Skyrim Special Edition root folder (next to `SkyrimSE.exe`), or deploy through MO2 Root Builder or Vortex Root Deploy.
-3. Launch `SkyrimSE.exe` (or `skse64_loader.exe`). Press `End` to open the HUD, check the `STATUS` line at the top to confirm `DX12 BRIDGE ACTIVE`, and press `F10` to cycle Vanilla (`0`), Match (`1`), and RAW DX12 (`2`).
+3. Launch `SkyrimSE.exe` (or `skse64_loader.exe`). Press `End` or `F10` to open the RAW DX12 Studio UI, click `Preset:` in the header bar (or press `F6`) to cycle quality presets, and press `Ctrl+F10` to cycle Vanilla (`0`), Match (`1`), and RAW DX12 (`2`).
 
 ### In-Game Controls
 
 | Key | Action |
 |---|---|
-| `End` | Open or close RAW DX12 Studio HUD |
-| `Tab` / `PgUp` / `PgDn` | Switch tabs (`1:RT`, `2:Sky/Fog`, `3:Weather`, `4:Water`, `5:Skin/AO`, `6:Tonemap`, `7:LUTs/OV`, `8:Camera/DoF`) |
-| Arrow Keys | Adjust selected parameter live (hold `Shift` for fine steps) |
-| `S` / `L` | Save settings or load active preset slot |
-| `P` | Export camera settings to `raw_captures` |
-| `F10` | Cycle lighting mode (`0` Vanilla, `1` Match, `2` RAW DX12) |
+| `End` or `F10` | Open or close the 11-domain RAW DX12 Studio UI |
+| `F6` or `Q` (in UI) | Cycle quality preset (`Safe/Vanilla`, `Competitive 144Hz`, `Balanced`, `Ultra DXR`, `Supreme 2027`) |
+| `F5` / `F7` / `F8` / `F9` (in UI) | Jump directly to `Safe`, `Balanced`, `Ultra DXR`, or `Supreme 2027` |
+| `Tab` / `PgUp` / `PgDn` | Switch domains (`01 Pipeline` through `10 Game & Engine Vars` and `11 Presets & Shaders`) |
+| Mouse Click/Drag or Arrows | Adjust selected parameter or Creation Engine variable live (`Shift` for fine steps) |
+| `R` (in UI) | Hot-reload all disk shaders and INI files |
+| `S` / `L` | Save `d3d11_proxy.ini` + `raw_engine.ini` or load active preset slot |
+| `P` | Export camera recipe to `raw_captures` |
+| `Ctrl+F10` | Cycle lighting mode (`0` Vanilla, `1` Match, `2` RAW DX12) |
 
 ## What Uses DX12 and DXR vs Regular Shader Math
 
-![A table of eight rows naming what RAW v1.0 declares, how many of each are in the tree, and where each number comes from. The DirectX 12 bridge shader directory holds 66 HLSL shaders and 45 shared HLSLI includes. The d3d11.dll proxy wraps three Direct3D objects: the device, the context and the swap chain. The C++23 source tree holds 356 implementation files and 354 headers. The BuildLang Mod SDK exposes ABI v2.0 through raw_mod_sdk.bld. Every target compiles to C++23 and the repository license is MIT.](docs/art/raw-facts.svg)
+![A table of eight rows naming what RAW v1.0 declares, how many of each are in the tree, and where each number comes from. The DirectX 12 bridge shader directory holds 66 HLSL shaders and 45 shared HLSLI includes. The d3d11.dll proxy wraps three Direct3D objects: the device, the context and the swap chain. The C++23 source tree holds 359 implementation files and 356 headers. The BuildLang Mod SDK exposes ABI v2.0 through raw_mod_sdk.bld. Every target compiles to C++23 and the repository license is MIT.](docs/art/raw-facts.svg)
 
 - **DX12 and DXR pipeline work:** D3D11-to-D3D12 translation (`raw::tx`), per-frame BLAS and TLAS builds from intercepted geometry and skinned actors, inline `RayQuery` hardware ray-traced sun shadows, area point-light shadows, RTAO, multi-bounce indirect diffuse, and glossy reflections. On supported GPUs, the bridge also initializes SM 6.6 mesh shader subdivision (`RAW-MESH`), a 65K bindless descriptor heap, async compute, and `ExecuteIndirect` batching.
 - **Deferred lighting and world passes on top of that pipeline:** GGX and 4-slab layered BRDF shading, TruePBR (`_rmaos.dds`) and ENB Complex Material (`_m.dds`) texture reads, 36-step 3D Perlin-Worley volumetric clouds, `160x90x64` froxel fog, depth-free Gerstner wave parallax water with Beer-Lambert absorption, procedural weather, a 5-pass DoF camera suite, LUT support from `raw_luts/`, and RAWLSS 5.5 temporal reconstruction (an open SM 6.6 FP16 pass, separate from NVIDIA DLSS 5).

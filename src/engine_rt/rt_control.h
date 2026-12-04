@@ -16,6 +16,7 @@ namespace raw::rt {
 // Settings by name from engine_rt_refs.tsv; writes go to the Setting's value field (+8).
 bool SetSetting(const Image& img, const std::vector<RefTarget>& refs, const std::string& name, const std::string& value,
                 std::string* before = nullptr);
+bool GetSettingFloat(const Image& img, const std::vector<RefTarget>& refs, const std::string& name, float& outVal);
 
 // [EngineSet] in d3d11_proxy.ini: name=value pairs applied once at module start.
 size_t ApplyStartupSettings(const Image& img, const std::vector<RefTarget>& refs, const std::string& ini,

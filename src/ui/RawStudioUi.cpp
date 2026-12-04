@@ -142,6 +142,8 @@ struct LayoutRects {
     int listY0 = kHeaderH, listY1 = 626;
     int inspX0 = 828, inspX1 = 1140;
     int wheelCx = 984, wheelCy = 150, wheelRad = 54;
+    int btnPresetX0 = 0, btnPresetX1 = 0;
+    int btnReloadX0 = 0, btnReloadX1 = 0;
     int btnThemeX0 = 0, btnThemeX1 = 0;
     int btnMotionX0 = 0, btnMotionX1 = 0;
     int btnSaveX0 = 0, btnSaveX1 = 0;
@@ -165,11 +167,13 @@ LayoutRects ComputeLayout(uint32_t maxW, uint32_t maxH) {
     r.wheelRad = 66;
     r.btnY0 = 15; r.btnY1 = 49;
 
-    int rx = r.panelW - 18;
-    r.btnExportX1 = rx; r.btnExportX0 = rx - 86; rx -= 96;
-    r.btnSaveX1   = rx; r.btnSaveX0   = rx - 74; rx -= 84;
-    r.btnMotionX1 = rx; r.btnMotionX0 = rx - 94; rx -= 104;
-    r.btnThemeX1  = rx; r.btnThemeX0  = rx - 82;
+    int rx = r.panelW - 16;
+    r.btnExportX1 = rx; r.btnExportX0 = rx - 76; rx -= 84;
+    r.btnSaveX1   = rx; r.btnSaveX0   = rx - 66; rx -= 74;
+    r.btnReloadX1 = rx; r.btnReloadX0 = rx - 78; rx -= 86;
+    r.btnMotionX1 = rx; r.btnMotionX0 = rx - 82; rx -= 90;
+    r.btnThemeX1  = rx; r.btnThemeX0  = rx - 72; rx -= 80;
+    r.btnPresetX1 = rx; r.btnPresetX0 = rx - 154;
     return r;
 }
 
@@ -190,14 +194,15 @@ const char* RawStudioUi::DomainName(int idx) {
         "World AI & Combat",
         "Tonemap & Grade",
         "Camera & Optics",
-        "Presets & Engine",
+        "Game & Engine Vars",
+        "Presets & Shaders",
     };
     return kNames[std::clamp(idx, 0, kDomainCount - 1)];
 }
 
 const char* RawStudioUi::DomainCode(int idx) {
     static const char* kCodes[kDomainCount] = {
-        "01", "02", "03", "04", "05", "06", "07", "08", "09", "10"
+        "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11"
     };
     return kCodes[std::clamp(idx, 0, kDomainCount - 1)];
 }
@@ -214,15 +219,17 @@ StudioHitResult RawStudioUi::HitTest(int32_t panelOriginX, int32_t panelOriginY,
 
     // Header buttons
     if (ly >= L.btnY0 && ly <= L.btnY1 && input.mousePressed) {
+        if (lx >= L.btnPresetX0 && lx <= L.btnPresetX1) hit.cyclePresetClicked = true;
+        if (lx >= L.btnReloadX0 && lx <= L.btnReloadX1) hit.reloadClicked = true;
         if (lx >= L.btnThemeX0  && lx <= L.btnThemeX1)  hit.toggleThemeClicked = true;
         if (lx >= L.btnMotionX0 && lx <= L.btnMotionX1) hit.toggleMotionClicked = true;
         if (lx >= L.btnSaveX0   && lx <= L.btnSaveX1)   hit.saveClicked = true;
         if (lx >= L.btnExportX0 && lx <= L.btnExportX1) hit.exportClicked = true;
     }
 
-    // Left domain rail (46px spacious domain buttons)
-    if (lx >= 10 && lx < kRailW - 10 && ly >= kHeaderH + 14) {
-        const int tabIdx = (ly - (kHeaderH + 14)) / 46;
+    // Left domain rail (42px spacious domain buttons for 11 domains)
+    if (lx >= 10 && lx < kRailW - 10 && ly >= kHeaderH + 12) {
+        const int tabIdx = (ly - (kHeaderH + 12)) / 42;
         if (tabIdx >= 0 && tabIdx < kDomainCount) {
             hit.hoveredTab = tabIdx;
             if (input.mousePressed) hit.clickedTab = tabIdx;
@@ -313,15 +320,17 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
     auto drawBtn = [&](int x0, int x1, bool active) {
         cv.RoundedRect(x0, L.btnY0, x1, L.btnY1, 5.0f, active ? P.pillOnBg : P.surfaceAlt, active ? P.accentPass : P.border, true);
     };
+    drawBtn(L.btnPresetX0, L.btnPresetX1, tel.hwTier > 0);
+    drawBtn(L.btnReloadX0, L.btnReloadX1, false);
     drawBtn(L.btnThemeX0, L.btnThemeX1, !sim.darkTheme);
     drawBtn(L.btnMotionX0, L.btnMotionX1, sim.reducedMotion);
     drawBtn(L.btnSaveX0, L.btnSaveX1, false);
     drawBtn(L.btnExportX0, L.btnExportX1, false);
 
-    // 2. Left navigation rail (10 spacious 46px fixed-position domains)
+    // 2. Left navigation rail (11 spacious 42px fixed-position domains)
     for (int i = 0; i < kDomainCount; ++i) {
-        const int y0 = kHeaderH + 14 + i * 46;
-        const int y1 = y0 + 38;
+        const int y0 = kHeaderH + 12 + i * 42;
+        const int y1 = y0 + 36;
         const bool isAct = (i == activeTab);
         const bool isHov = (i == hoveredTab);
         if (isAct) {
@@ -478,27 +487,30 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
         TextOutA(dc, x, y, s, int(std::strlen(s)));
     };
 
-    // Header copy (crisp 1080p/4K spacing)
-    txt(20, 20, P.inkPrimary, fTitle, "RAW DX12 STUDIO  |  LIVE ENGINE CONTROL");
+    // Header copy (crisp 1080p/4K spacing, zero uppercase label strip clutter)
+    txt(20, 20, P.inkPrimary, fTitle, "RAW DX12 Studio");
     char perfBuf[160];
-    std::snprintf(perfBuf, sizeof perfBuf, "%.1f FPS (%.1f ms)  |  %s  |  %s%s",
+    std::snprintf(perfBuf, sizeof perfBuf, "%.1f fps (%.1f ms)%s",
                   tel.fps, tel.frameMs,
-                  tel.sm69Active ? "DXR 1.2 + SM 6.9/6.10" : "SM 6.6",
-                  input.activeDevice == InputDevice::Gamepad ? "PAD" : "MOUSE+KB",
                   tel.statusMessage.empty() ? "" : tel.statusMessage.c_str());
-    txt(438, 22, P.inkSecondary, fMono, perfBuf);
+    txt(214, 22, P.inkSecondary, fMono, perfBuf);
 
-    txt(L.btnThemeX0 + 16,  L.btnY0 + 8, P.inkPrimary, fSmall, sim.darkTheme ? "LIGHT" : "DARK");
-    txt(L.btnMotionX0 + 14, L.btnY0 + 8, P.inkPrimary, fSmall, sim.reducedMotion ? "STILL" : "MOTION");
-    txt(L.btnSaveX0 + 17,   L.btnY0 + 8, P.inkPrimary, fSmall, "SAVE");
-    txt(L.btnExportX0 + 14, L.btnY0 + 8, P.inkPrimary, fSmall, "EXPORT");
+    static const char* kHdrPreset[5] = {
+        "Preset: Vanilla", "Preset: Comp 144", "Preset: Balanced", "Preset: Ultra DXR", "Preset: Supreme"
+    };
+    txt(L.btnPresetX0 + 12, L.btnY0 + 8, P.inkPrimary, fSmall, kHdrPreset[std::clamp(tel.hwTier, 0, 4)]);
+    txt(L.btnReloadX0 + 11, L.btnY0 + 8, P.inkPrimary, fSmall, "Reload");
+    txt(L.btnThemeX0 + 13,  L.btnY0 + 8, P.inkPrimary, fSmall, sim.darkTheme ? "Light" : "Dark");
+    txt(L.btnMotionX0 + 11, L.btnY0 + 8, P.inkPrimary, fSmall, sim.reducedMotion ? "Still" : "Motion");
+    txt(L.btnSaveX0 + 14,   L.btnY0 + 8, P.inkPrimary, fSmall, "Save");
+    txt(L.btnExportX0 + 11, L.btnY0 + 8, P.inkPrimary, fSmall, "Export");
 
     // Left domain rail labels
     for (int i = 0; i < kDomainCount; ++i) {
-        const int y0 = kHeaderH + 14 + i * 46;
+        const int y0 = kHeaderH + 12 + i * 42;
         const bool isAct = (i == activeTab);
-        txt(36, y0 + 9, isAct ? P.accentLead : P.inkMuted, fMono, DomainCode(i));
-        txt(64, y0 + 9, isAct ? P.inkPrimary : P.inkSecondary, fUi, DomainName(i));
+        txt(36, y0 + 8, isAct ? P.accentLead : P.inkMuted, fMono, DomainCode(i));
+        txt(64, y0 + 8, isAct ? P.inkPrimary : P.inkSecondary, fUi, DomainName(i));
     }
 
     // Center row labels & readouts
@@ -521,27 +533,27 @@ bool RawStudioUi::RenderStudio(uint32_t maxW, uint32_t maxH,
 
     // Right inspector typography
     if (L.inspX0 < L.inspX1) {
-        txt(L.inspX0 + 18, kHeaderH + 14, P.inkMuted, fSmall, "OKLAB GRADE WHEEL (CLICK)");
+        txt(L.inspX0 + 18, kHeaderH + 14, P.inkMuted, fSmall, "Oklab Color Wheel (Click)");
         char wbStr[48];
-        std::snprintf(wbStr, sizeof wbStr, "%.0f K  |  SAT %.2fx", tel.colorTempK, tel.oklabSat);
+        std::snprintf(wbStr, sizeof wbStr, "%.0f K, Sat %.2fx", tel.colorTempK, tel.oklabSat);
         txt(L.inspX0 + 18, L.wheelCy + L.wheelRad + 8, P.inkSecondary, fMono, wbStr);
 
         const int iCy = L.wheelCy + 156;
         char irisStr[48];
-        std::snprintf(irisStr, sizeof irisStr, "APERTURE  %.0fmm f/%.1f", tel.dofFocalMm, tel.dofFStop);
+        std::snprintf(irisStr, sizeof irisStr, "Aperture %.0fmm f/%.1f", tel.dofFocalMm, tel.dofFStop);
         txt(L.inspX0 + 18, iCy - 56, P.inkMuted, fSmall, irisStr);
 
         const int gy0 = iCy + 76;
-        txt(L.inspX0 + 18, gy0 - 18, P.inkMuted, fSmall, "HDR TONE RESPONSE");
+        txt(L.inspX0 + 18, gy0 - 18, P.inkMuted, fSmall, "HDR Tone Curve");
 
         const int cy0 = gy0 + 86 + 18;
         if (L.panelH - kFooterH - 12 > cy0 + 48) {
             txt(L.inspX0 + 42, cy0 + 11, tel.bridgeReady ? P.inkPrimary : P.accentFail, fUi,
-                tel.bridgeReady ? "DX12 BRIDGE VERIFIED" : "BRIDGE INACTIVE");
+                tel.bridgeReady ? "DX12 Bridge Active" : "Bridge Bypassed");
             char t1[64], t2[64], t3[64];
-            std::snprintf(t1, sizeof t1, "Subdiv: %dx  Snow: %.1fu", sim.geomSubdivLevel, tel.snowDepthAvgU);
-            std::snprintf(t2, sizeof t2, "NavMesh: %d  AI: %d  IK: %d", tel.activeNavNodes, tel.activeAiAgents, tel.activeIkActors);
-            std::snprintf(t3, sizeof t3, "Zero-SKSE | 3-Casc-E8 + BC7/BC5-SRV + 2xCull");
+            std::snprintf(t1, sizeof t1, "Subdiv %dx, Snow %.1fu", sim.geomSubdivLevel, tel.snowDepthAvgU);
+            std::snprintf(t2, sizeof t2, "Nav %d, AI %d, IK %d", tel.activeNavNodes, tel.activeAiAgents, tel.activeIkActors);
+            std::snprintf(t3, sizeof t3, "DXR 1.2 + SM 6.9 Live Runtime");
             txt(L.inspX0 + 28, cy0 + 34, P.inkSecondary, fMono, t1);
             txt(L.inspX0 + 28, cy0 + 52, P.inkSecondary, fMono, t2);
             txt(L.inspX0 + 28, cy0 + 70, P.accentPass, fSmall, t3);

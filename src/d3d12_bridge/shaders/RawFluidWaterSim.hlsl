@@ -158,9 +158,8 @@ float evalBoundarySponge(float2 worldXY)
 {
     const float dx = max(camAndGrid.z, 0.25f);
     const float halfSpan = 0.5f * kWaterResF * dx;
-    const float2 normDist = abs(worldXY - camAndGrid.xy) / max(halfSpan, 1.0f);
-    const float maxEdge = max(normDist.x, normDist.y);
-    return 1.0f - smoothstep(0.84f, 0.99f, maxEdge);
+    const float radialDist = length(worldXY - camAndGrid.xy) / max(halfSpan, 1.0f);
+    return 1.0f - smoothstep(0.62f, 0.95f, radialDist);
 }
 
 // ----------------------------------------------------------------------------
@@ -418,26 +417,29 @@ void cs_water_step(uint3 tid : SV_DispatchThreadID)
     const float sponge = evalBoundarySponge(worldXY);
     const float4 swellStep = evalJonswapSwell(worldXY, timeSec);
     const float inv2dx = 0.5f / dx;
-    const float2 gradH = float2(cR.x - cL.x, cU.x - cD.x) * inv2dx;
-    const float2 lapU = (cL.yz + cR.yz + cD.yz + cU.yz - 4.0f * cC.yz) / (dx * dx);
+    const float2 gradH = clamp(float2(cR.x - cL.x, cU.x - cD.x) * inv2dx, float2(-1.2f, -1.2f), float2(1.2f, 1.2f));
+    const float2 avgU = (cL.yz + cR.yz + cD.yz + cU.yz) * 0.25f;
+    const float2 lapUNorm = avgU - cC.yz;
+    const float2 lapU = (lapUNorm * 4.0f) / (dx * dx);
 
-    float2 uNew = (advState.yz - dt * g * (gradH + swellStep.yz * 0.12f) + dt * nu * lapU) / (1.0f + dt * gamma);
-    const float maxVel = 0.45f * dx / max(dt, 1.0e-4f);
+    float2 uNew = (lerp(advState.yz, avgU, 0.14f) - dt * g * (gradH + swellStep.yz * 0.10f) + dt * nu * lapU) / (1.0f + dt * (gamma + 0.35f));
+    const float maxVel = 0.38f * dx / max(dt, 1.0e-4f);
     const float uMag = length(uNew);
     if (uMag > maxVel) {
         uNew *= (maxVel / uMag);
     }
 
     // 3) Conservative mass continuity: dh/dt + div((H0 + h) * u) = 0
-    // With mild Rusanov numerical viscosity (0.04) preventing checkerboard odd-even decoupling
+    // Lax-Friedrichs / Rusanov odd-even checkerboard suppression (eliminates Nyquist grid noise near camera/PC)
     const float HL = max(H0 + cL.x, 0.05f * H0);
     const float HR = max(H0 + cR.x, 0.05f * H0);
     const float HD = max(H0 + cD.x, 0.05f * H0);
     const float HU = max(H0 + cU.x, 0.05f * H0);
 
     const float fluxDiv = ((HR * cR.y - HL * cL.y) + (HU * cU.z - HD * cD.z)) * inv2dx;
-    const float lapH = (cL.x + cR.x + cD.x + cU.x) * 0.25f - cC.x;
-    float hNew = cC.x - dt * fluxDiv + 0.04f * lapH;
+    const float avgH = (cL.x + cR.x + cD.x + cU.x) * 0.25f;
+    const float lapH = avgH - cC.x;
+    float hNew = (cC.x + 0.26f * lapH) - dt * fluxDiv;
 
     // 4) Lacy cellular foam advection strictly from genuine wake convergence & splash energy
     // (Wave 63 + Wave 64: zero plane-wave swell stripe triggers!)
@@ -491,9 +493,15 @@ void cs_water_normals(uint3 tid : SV_DispatchThreadID)
     // Analytical aperiodic gravity-wave swell height gradient
     const float4 swell = evalJonswapSwell(worldXY, timeSec);
 
-    // Total curl-free height gradient: grad(h_swe + h_swell), clamped for steep-bed stability
-    const float2 gradSwe = float2(cR.x - cL.x, cU.x - cD.x) * inv2dx;
-    const float2 totalGrad = clamp(gradSwe + swell.yz, float2(-1.6f, -1.6f), float2(1.6f, 1.6f));
+    // 3x3 isotropic Sobel-smoothed height gradient kills residual 1-texel odd-even shimmer near camera/PC
+    const float hDL = StateIn.Load(int3(ixL, iyD, 0)).x;
+    const float hDR = StateIn.Load(int3(ixR, iyD, 0)).x;
+    const float hUL = StateIn.Load(int3(ixL, iyU, 0)).x;
+    const float hUR = StateIn.Load(int3(ixR, iyU, 0)).x;
+    const float gxSmooth = ((hUR + 2.0f * cR.x + hDR) - (hUL + 2.0f * cL.x + hDL)) * (0.25f * inv2dx);
+    const float gySmooth = ((hUL + 2.0f * cU.x + hUR) - (hDL + 2.0f * cD.x + hDR)) * (0.25f * inv2dx);
+    const float2 gradSwe = clamp(float2(gxSmooth, gySmooth), float2(-0.55f, -0.55f), float2(0.55f, 0.55f));
+    const float2 totalGrad = clamp(gradSwe + swell.yz, float2(-0.95f, -0.95f), float2(0.95f, 0.95f));
     const float3 rawN = float3(-totalGrad.x, -totalGrad.y, 1.0f);
     const float3 normalZUp = all(isfinite(rawN)) ? normalize(rawN) : float3(0.0f, 0.0f, 1.0f);
 

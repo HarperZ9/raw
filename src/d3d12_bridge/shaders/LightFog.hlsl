@@ -871,16 +871,18 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 float3 physSky = lerp(hSky, lerp(uSkyHS, uSkyZS, saturate(max(sDir.z, 0.0f) * 2.2f)), 0.24f * (1.0f - overcastW * 0.78f));
                 const float pSkyL = max(dot(physSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
                 physSky = lerp(physSky, pSkyL.xxx * float3(0.90f, 0.95f, 1.03f), overcastW * 0.84f) * 0.92f;
-                // Luminous physical solar disc + smooth multi-scale Mie atmospheric corona (eliminates flat white paper sticker sun!):
+                // Calibrated physical solar disc + smooth Mie aureole, strongly attenuated under overcast cloud cover
+                // (eliminates blown-out neon white/green solar orb through overcast snow skies!):
                 if (sunDiscGate > 0.01f) {
+                    const float clearSunW = (1.0f - saturate(overcastW * 0.92f));
                     const float rDisc = saturate(sunAng / 0.0068f);
                     const float muLimb = sqrt(max(1.0f - rDisc * rDisc, 0.0f));
                     const float3 eddLimb = float3(1.0f - 0.28f * (1.0f - muLimb), 1.0f - 0.42f * (1.0f - muLimb), 1.0f - 0.58f * (1.0f - muLimb));
-                    const float3 sunCoreCol = lerp(float3(1.05f, 1.00f, 0.92f), float3(1.15f, 0.62f, 0.24f), lowS) * eddLimb;
-                    const float3 mieCol = lerp(float3(1.00f, 0.95f, 0.86f), float3(1.05f, 0.56f, 0.22f), lowS);
-                    const float solarCore = smoothstep(0.99976f, 0.99996f, cosS) * 26.0f;
-                    const float innerAureole = pow(cosS, 240.0f) * 1.65f + pow(cosS, 42.0f) * 0.42f;
-                    const float wideMie = pow(cosS, 6.0f) * 0.16f * (1.0f - cover * 0.45f);
+                    const float3 sunCoreCol = lerp(float3(1.02f, 0.98f, 0.92f), float3(1.12f, 0.62f, 0.26f), lowS) * eddLimb;
+                    const float3 mieCol = lerp(float3(0.98f, 0.94f, 0.88f), float3(1.04f, 0.58f, 0.24f), lowS);
+                    const float solarCore = smoothstep(0.99982f, 0.99997f, cosS) * 8.2f * clearSunW;
+                    const float innerAureole = (pow(cosS, 280.0f) * 0.45f + pow(cosS, 48.0f) * 0.12f) * clearSunW;
+                    const float wideMie = pow(cosS, 6.0f) * 0.08f * (1.0f - cover * 0.70f);
                     physSky += (sunCoreCol * solarCore + mieCol * (innerAureole + wideMie)) * sunDiscGate;
                 }
                 // Wave 29 Target-Frame Curved-Planet Belt of Venus (Antitwilight Arch) & Rising Earth Shadow Band:
@@ -939,10 +941,36 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 fullSky += cosmosAdd * ((1.0f - isExotic) * lerp(1.0f, 0.55f, twilightBell));
             }
             // Preserve Masser & Secunda twin moons cleanly on top of our procedural night/twilight sky.
-            // Never flatten craters with distant grey fog - apply only subtle realistic low-horizon atmospheric extinction (sDir.z < 0.08).
-            float3 baseSky = lerp(lit.rgb, fullSky, (1.0f - isExotic) * (1.0f - moonKeep * 0.96f));
-            if (moonKeep > 0.04f && nightSkyW > 0.04f) {
-                baseSky += lit.rgb * float3(1.06f, 0.98f, 0.88f) * (moonKeep * nightSkyW * 0.34f);
+            // If Skyrim's moon quad is dark/untextured (flat dark blue-purple disc with no craters), synthesize
+            // high-resolution cratered lunar albedo + mare basins + orbital phase terminator instead of cutting a dark hole!
+            float3 moonSurfCol = lit.rgb;
+            float effMoonKeep = moonKeep;
+            if (isMoonGeom && moonElevGate > 0.02f) {
+                const float rawMoonMax = max(lit.r, max(lit.g, lit.b));
+                const float rawMoonMin = min(lit.r, min(lit.g, lit.b));
+                const float rawMoonDetail = rawMoonMax - rawMoonMin;
+                const float needsLunarSynth = (1.0f - smoothstep(0.05f, 0.16f, moonLumF))
+                                            * (1.0f - smoothstep(0.03f, 0.10f, rawMoonDetail));
+                if (needsLunarSynth > 0.01f) {
+                    const float3 mSphere = normalize(sDir);
+                    const float mMare = cNoise(mSphere * 22.0f + float3(3.7f, 11.1f, 5.3f)) * 0.58f
+                                      + cNoise(mSphere * 54.0f - float3(9.2f, 4.1f, 13.7f)) * 0.42f;
+                    const float mCrater = cNoise(mSphere * 128.0f + float3(17.3f, 7.9f, 2.1f));
+                    const float mRim = smoothstep(0.58f, 0.76f, mCrater) * (1.0f - smoothstep(0.76f, 0.90f, mCrater));
+                    const float mPit = smoothstep(0.74f, 0.92f, mCrater);
+                    const float mAlbedo = clamp(lerp(0.26f, 0.88f, smoothstep(0.28f, 0.74f, mMare)) + mRim * 0.24f - mPit * 0.20f, 0.14f, 1.0f);
+                    const float3 mSunPhase = normalize(float3(aSun.xy * -0.75f + float2(0.45f, 0.25f), 0.35f));
+                    const float mPhaseLit = smoothstep(-0.18f, 0.55f, dot(mSphere, mSunPhase)) * 0.78f + 0.22f;
+                    const float3 masserPalette = lerp(float3(0.44f, 0.36f, 0.34f), float3(0.92f, 0.84f, 0.74f), mAlbedo);
+                    const float3 synthMoon = masserPalette * (mPhaseLit * lerp(0.32f, 0.78f, saturate(1.0f - cover * 0.72f)));
+                    moonSurfCol = lerp(lit.rgb, max(lit.rgb, synthMoon), needsLunarSynth);
+                    // Only keep the disc opaque where the synthesized or native lunar surface is actually brighter than the sky:
+                    effMoonKeep = moonKeep * lerp(1.0f, smoothstep(0.04f, 0.22f, dot(moonSurfCol, float3(0.2126f, 0.7152f, 0.0722f))), needsLunarSynth * 0.65f);
+                }
+            }
+            float3 baseSky = lerp(moonSurfCol, fullSky, (1.0f - isExotic) * (1.0f - effMoonKeep * 0.94f));
+            if (effMoonKeep > 0.04f && nightSkyW > 0.04f) {
+                baseSky += moonSurfCol * float3(1.05f, 0.98f, 0.90f) * (effMoonKeep * nightSkyW * 0.26f);
             }
             if (isCelestial && sDir.z < 0.08f) {
                 const float lowHorExt = 1.0f - smoothstep(0.01f, 0.08f, sDir.z);
@@ -983,27 +1011,28 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 }
             }
             // Wave 81: Physical world-space angular 42-deg rain-mist bow & 22-deg ice-crystal halo scattering (0 screen-UV drift):
-            if ((1.0f - isExotic) > 0.2f && dayW > 0.12f && sDir.z > 0.02f && (weather.w > 0.05f || weather.z > 0.08f)) {
+            // Strictly gate liquid rain-bows OFF during snowstorms (weather.z > 0.04) or solid overcast!
+            const float liquidRainBowW = (weather.z < 0.04f && cover < 0.82f) ? weather.w : 0.0f;
+            if ((1.0f - isExotic) > 0.2f && dayW > 0.12f && sDir.z > 0.02f && (liquidRainBowW > 0.12f || weather.z > 0.14f)) {
                 const float altMetersW81 = max(camPosW.z * (1.0f / 70.0f), 0.0f);
                 const float tempAtmoW81  = lerp(9.0f, -6.0f, saturate(weather.z * 1.15f));
-                const float ctW81        = saturate(1.0f - cover * 0.72f);
+                const float ctW81        = saturate(1.0f - cover * 0.82f);
                 const RawAtmoHaloResult atmoW81 = rawEvalAtmoSpectralHalo(
-                    sDir, aSun, weather.w, weather.z, ctW81, altMetersW81, tempAtmoW81);
-                baseSky += atmoW81.haloRGB * ((1.0f - isExotic) * dayW * 0.45f);
+                    sDir, aSun, liquidRainBowW, weather.z, ctW81, altMetersW81, tempAtmoW81);
+                baseSky += atmoW81.haloRGB * ((1.0f - isExotic) * dayW * 0.32f);
             }
             if ((flags.x & FLAG_CLOUDS) != 0u) {
                 const float2 skyUv = (px + 0.5f) * dims.zw;
                 // Crisp hardware bilinear lookup (removes 5-tap blur that smeared 48-step cumulus detail into clay):
                 const float4 cl = Clouds.SampleLevel(Lin, skyUv, 0.0f);
                 // Let Masser & Secunda glow visibly through thin/moderate night clouds instead of disappearing!
-                const float clTrans = lerp(cl.a, max(cl.a, 0.38f), moonKeep * nightSkyW);
+                const float clTrans = lerp(cl.a, max(cl.a, 0.38f), effMoonKeep * nightSkyW);
                 baseSky = lerp(baseSky, baseSky * clTrans + cl.rgb, 1.0f - isExotic);
-                // Allow the solar disc to shine cleanly through thin/moderate cloud veils so the Sun stays perceptible!
-                // Only show the crisp solar disc when clouds thin out (clTrans > 0.22); thick overcast hides the hard disc (14.06.14)!
-                const float sunCloudVis = smoothstep(0.22f, 0.68f, clTrans);
+                // Only show crisp solar disc when clouds thin out (clTrans > 0.45); thick overcast hides the hard disc!
+                const float sunCloudVis = smoothstep(0.45f, 0.86f, clTrans) * (1.0f - saturate(overcastDeck * 0.85f));
                 if (sunDiscGate > 0.01f && sunCloudVis > 0.005f) {
-                    const float sunVeil = smoothstep(0.99980f, 0.99996f, cosS) * 14.0f + pow(cosS, 64.0f) * 0.16f;
-                    const float3 sunVeilCol = lerp(float3(1.0f, 0.97f, 0.90f), float3(1.0f, 0.60f, 0.22f), lowS);
+                    const float sunVeil = smoothstep(0.99984f, 0.99997f, cosS) * 2.4f + pow(cosS, 80.0f) * 0.06f;
+                    const float3 sunVeilCol = lerp(float3(1.0f, 0.97f, 0.90f), float3(1.0f, 0.62f, 0.26f), lowS);
                     baseSky += sunVeilCol * (sunVeil * sunCloudVis * sunDiscGate * (1.0f - isExotic));
                 }
                 // Camera-reactive optical lens response (Zeiss/Cooke double-Gauss multi-element chromatic ghosts + anamorphic flare + veiling glare):
@@ -1063,7 +1092,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             // Wave 29 Target-Frame Rain-Shaft Primary (42 deg) + Secondary (51 deg) Rainbow + Negative-Space Alexander's Dark Band:
             // Between 42 deg (0.733 rad) and 51 deg (0.890 rad), Snell droplet optics forbids 1- or 2-bounce rays from emerging,
             // creating the real physical dark sky arch (Alexander's Dark Band) while brightening the supernumerary interior (<41 deg)!
-            if (weather.w > 0.32f && clouds.x > 0.35f && aElev > 0.05f && aElev < 0.52f && sDir.z > 0.02f) {
+            // Strictly gate liquid rain-shaft rainbows OFF during snowstorms (weather.z >= 0.04) or solid overcast (>= 0.82)!
+            if (weather.w > 0.35f && weather.z < 0.04f && clouds.x > 0.30f && clouds.x < 0.82f && aElev > 0.06f && aElev < 0.50f && sDir.z > 0.02f) {
                 const float antiAng = acos(clamp(dot(sDir, -aSun), -1.0f, 1.0f));
                 const float pR = exp(-pow((antiAng - 0.742f) / 0.011f, 2.0f));
                 const float pG = exp(-pow((antiAng - 0.728f) / 0.011f, 2.0f));
@@ -1090,6 +1120,25 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             // Wave 48 Seamless sky-layer continuation of outdoor 3m/7m/14m parallax rain & snow streaks:
             if ((flags.x & FLAG_UNDERWATER) == 0u && !isCelestial && (weather.w > 0.05f || weather.z > 0.05f)) {
                 baseSky += evalVolumetricParallaxPrecip(eyeCel, sDir, 100000.0f, 1.0f, baseSky, aSun, nightSkyW, 0.0f, false);
+            }
+            // AAAA Red Mountain Distant Volcanic Ash & Incandescent Magma Plume Solver (Solstheim / Raven Rock):
+            // Renders a drifting 3D billowing volcanic plume illuminated from below by Stefan-Boltzmann caldera magma!
+            if (camPosW.x > 115000.0f && sDir.z > -0.01f && sDir.z < 0.42f && (1.0f - isExotic) > 0.2f) {
+                const float2 redMtnDir = normalize(float2(-0.62f, -0.78f));
+                const float2 wDriftV = normalize(cloudWind.xy + float2(1.0f, 0.35f));
+                const float azAlign = dot(normalize(sDir.xy + float2(1.0e-5f, 0.0f)), redMtnDir);
+                if (azAlign > 0.86f) {
+                    const float simTv = (physWorld[0].x > 1.0e-4f) ? physWorld[0].x : camPosW.w;
+                    const float coneW = smoothstep(0.86f, 0.985f, azAlign) * smoothstep(0.42f, 0.02f, sDir.z);
+                    const float3 pPlume = float3(sDir.xy * 18.0f - wDriftV * (simTv * 0.045f), sDir.z * 28.0f - simTv * 0.14f);
+                    const float ashBillow = cNoise(pPlume) * 0.62f + cNoise(pPlume * 2.4f + float3(5.3f, 9.1f, -simTv * 0.22f)) * 0.38f;
+                    const float plumeAlpha = saturate(coneW * smoothstep(0.28f, 0.78f, ashBillow) * 0.88f);
+                    const float calderaBase = smoothstep(0.14f, 0.01f, sDir.z) * smoothstep(0.94f, 0.995f, azAlign);
+                    const float magmaPulse = 0.82f + 0.18f * sin(simTv * 1.4f + ashBillow * 5.0f);
+                    const float3 magmaUnderGlow = float3(1.85f, 0.44f, 0.07f) * (calderaBase * magmaPulse * (0.55f + 0.45f * ashBillow));
+                    const float3 ashCol = lerp(float3(0.055f, 0.046f, 0.042f), float3(0.22f, 0.17f, 0.14f), dayW) + magmaUnderGlow;
+                    baseSky = lerp(baseSky, ashCol, plumeAlpha * 0.82f) + magmaUnderGlow * (0.45f * coneW);
+                }
             }
             // Sub-LSB Interleaved Gradient Noise dithering eliminates 8-bit/10-bit sky gradient banding lines cleanly.
             const float skyDith = (ign(px) - 0.5f) * (1.0f / 255.0f);
@@ -1188,23 +1237,19 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         float3 uSunF, uSkyZF, uSkyHF, uAmbUpF, uAmbDnF;
         evalWorldAtmosphere(uSunF, uSkyZF, uSkyHF, uAmbUpF, uAmbDnF);
         const float3 hillaireSky = sampleHillaireSky(normalize(float3(w.xy, max(w.z, 0.008f))));
-        const float hLumF = max(dot(hillaireSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
-        const float overcastWF = saturate((cloudCov - 0.55f) * 1.95f + weather.w * 0.52f + weather.z * 0.45f);
-        // Wave 65: keep rainy/overcast mid-distance mist neutral silver-slate rather than heavy dark indigo washout:
-        const float rainOvercastW = saturate(weather.w * 0.85f + saturate(cloudCov - 0.50f) * 0.55f) * (1.0f - nightF);
-        const float3 overcastTintF = lerp(float3(0.88f, 0.94f, 1.04f), float3(0.95f, 0.97f, 1.00f), rainOvercastW);
-        const float3 overcastScatterF = lerp(hillaireSky, hLumF.xxx * overcastTintF, 0.72f);
-        float3 atmoCol = lerp(hillaireSky, overcastScatterF, overcastWF * 0.78f);
-        // Seamless Far-Horizon Aerial Fusion with RawTerrainWorld.hlsl's evalWorldAtmosphere() frontier scatter:
-        const float frontierFuse = smoothstep(65000.0f, 165000.0f, dist);
+        const float overcastWF = saturate((cloudCov - 0.42f) * 1.85f + weather.w * 0.58f + weather.z * 0.62f);
+        const float rainOvercastW = saturate(weather.w * 0.85f + saturate(cloudCov - 0.45f) * 0.62f + weather.z * 0.65f) * (1.0f - nightF);
+        // Single-source-of-truth unified horizon fog color synchronized 1:1 with FroxelPass.hlsl & Clouds.hlsl:
+        float3 atmoCol = evalUnifiedHorizonFogColor(w, hillaireSky);
+        const float frontierFuse = smoothstep(42000.0f, 145000.0f, dist);
         const float3 worldAtmoRef = lerp(uSkyHF, uSkyZF, saturate((w.z * 0.5f + 0.5f) * 0.72f))
-                                  + uSunF * (rawMultiScatterPhase(cosSunF, clamp(tune.y, 0.25f, 0.78f), odFar) * saturate(aElevFg * 4.0f + 0.15f) * 0.42f);
-        atmoCol = lerp(atmoCol, lerp(uSkyHF, uSkyZF, saturate(max(w.z, 0.0f) * 2.2f)), 0.28f) * (0.92f * lerp(1.0f, 0.78f, twilightF * (1.0f - horizonMelt)));
-        atmoCol = lerp(atmoCol, worldAtmoRef, frontierFuse * 0.38f * (1.0f - nightF));
-        if ((flags.x & FLAG_CLOUDS) != 0u && horizonMelt > 0.002f) {
+                                  + uSunF * (rawMultiScatterPhase(cosSunF, clamp(tune.y, 0.25f, 0.78f), odFar) * saturate(aElevFg * 4.0f + 0.15f) * 0.30f * (1.0f - overcastWF * 0.80f));
+        atmoCol = lerp(atmoCol, worldAtmoRef, frontierFuse * 0.28f * (1.0f - nightF) * (1.0f - overcastWF * 0.70f));
+        if ((flags.x & FLAG_CLOUDS) != 0u && dist > 18000.0f) {
             const float4 clF = Clouds.SampleLevel(Lin, uv, 0.0f);
-            // Only fuse sky clouds into the extreme distant horizon melt (>115k..190k u), NEVER onto mid-distance mountains!
-            const float clMerge = smoothstep(115000.0f, 190000.0f, dist) * horizonMelt;
+            // Smoothly lock mid-far mountain aerial perspective directly to the live cloud-deck horizon color
+            // so snowy/overcast mountain silhouettes dissolve cleanly with zero mismatched fog bands!
+            const float clMerge = saturate(max(smoothstep(18000.0f, 82000.0f, dist) * overcastWF * 0.82f, smoothstep(85000.0f, 175000.0f, dist)));
             atmoCol = lerp(atmoCol, atmoCol * clF.a + clF.rgb, clMerge);
         }
         // Dynamically lit far mountain aerial perspective: cloud-shadowed directional solar in-scattering vs shadowed ridges!
@@ -1370,7 +1415,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         float3 realmMistTint = float3(1.0f, 1.02f, 1.06f);
         if (cellAmb.g > cellAmb.r * 1.12f && cellAmb.g > cellAmb.b * 1.08f) { realmMistTint = float3(0.76f, 1.24f, 0.88f); }
         else if (cellAmb.b > cellAmb.r * 1.28f && cellAmb.g > cellAmb.r * 1.06f) { realmMistTint = float3(0.74f, 1.12f, 1.32f); }
-        else if (cellAmb.b > cellAmb.g * 1.14f && cellAmb.r > cellAmb.g * 0.94f) { realmMistTint = float3(1.08f, 0.82f, 1.30f); }
+        else if (cellAmb.b > cellAmb.g * 1.24f && cellAmb.r > cellAmb.g * 1.12f) { realmMistTint = float3(1.08f, 0.82f, 1.30f); }
         else if (cellAmb.r > cellAmb.b * 1.22f) { realmMistTint = float3(1.22f, 1.02f, 0.80f); }
         const float sporeWave = 0.85f + 0.30f * cNoise(wpInt * 0.0016f + float3(camPosW.w * 0.02f, -camPosW.w * 0.015f, 0.0f));
         const float3 caveMist = min(lerp(ambL.xxx, cellAmb, 0.62f) * realmMistTint * (0.20f * sporeWave), 0.036f.xxx);

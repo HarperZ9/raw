@@ -189,6 +189,13 @@ struct SoundscapeParams {
     float               masterGain      = 0.85f;
     bool                enableReverb    = true;
     uint32_t            seed            = 202644u;
+    // v7.7.0 expanded worldspace/weather/wildlife/action/combat layers (all default-safe for legacy callers):
+    float               rainIntensity01 = 0.0f;  // Rainfall patter & storm thunder [0..1]
+    float               snowIntensity01 = 0.0f;  // Blowing snow-crystal hiss [0..1]
+    float               wildlife01      = 0.0f;  // Biome & time-of-day wildlife/cave drips [0..1]
+    float               timeOfDay01     = 0.5f;  // Normalized 24h day fraction [0..1] (0.5 = noon)
+    float               actionMotion01  = 0.0f;  // Player movement / sprint air rush & cloth/footfall [0..1]
+    float               combatTension01 = 0.0f;  // Combat / high-alert subtle low harmonic pulse [0..1]
 };
 
 class SoundscapeSynth {
@@ -242,9 +249,19 @@ private:
     SvfFilter  m_fireCrackBp{};
     SvfFilter  m_underwaterLpL{};
     SvfFilter  m_underwaterLpR{};
+    SvfFilter  m_rainHpL{};
+    SvfFilter  m_rainHpR{};
+    SvfFilter  m_thunderLp{};
+    SvfFilter  m_motionBp{};
     float      m_crackleEnv  = 0.0f;
     float      m_crackleFreq = 2600.0f;
     float      m_cracklePan  = 0.0f;
+    float      m_wildlifeEnv  = 0.0f;
+    float      m_wildlifeFreq = 2200.0f;
+    float      m_wildlifePhase = 0.0f;
+    float      m_wildlifePan  = 0.0f;
+    float      m_wildlifeMode = 0.0f; // 0=bird, 1=cricket, 2=drip, 3=wolf/raven
+    float      m_thunderEnv   = 0.0f;
     double     m_phaseSec    = 0.0;
     Fdn8Reverb m_reverb;
 };

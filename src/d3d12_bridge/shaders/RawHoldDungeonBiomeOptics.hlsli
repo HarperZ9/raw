@@ -30,13 +30,13 @@ uint rawClassifyHoldOrDungeonV50(float3 worldAbs, bool isInt, float3 alb, float3
     if (ambHint.g > ambHint.r * 1.12f && ambHint.g > ambHint.b * 1.08f) {
         return kRawRegion_Apocrypha;
     }
-    if (ambHint.b > ambHint.g * 1.14f && ambHint.r > ambHint.g * 0.94f && !isInt) {
+    if (ambHint.b > ambHint.g * 1.24f && ambHint.r > ambHint.g * 1.12f && !isInt) {
         return kRawRegion_SoulCairn;
     }
     if (isInt) {
+        if ((baseClass == 6u || baseClass == 2u) && alb.b > alb.r * 1.12f && alb.g >= alb.r * 1.02f && lum > 0.22f) { return kRawRegion_IceCavern; }
         if (ambHint.b > ambHint.r * 1.32f && ambHint.g > ambHint.r * 1.08f) { return kRawRegion_Blackreach; }
-        if (ambHint.b > ambHint.g * 1.14f && ambHint.r > ambHint.g * 0.94f) { return kRawRegion_SoulCairn; }
-        if (baseClass == 6u && alb.b > alb.r * 1.12f && lum > 0.22f) { return kRawRegion_IceCavern; }
+        if (ambHint.b > ambHint.g * 1.24f && ambHint.r > ambHint.g * 1.12f) { return kRawRegion_SoulCairn; }
         if ((baseClass == 2u && alb.r > alb.b * 1.26f && alb.g > alb.b * 1.10f) ||
             (alb.r > alb.b * 1.38f && lum > 0.16f && baseClass == 1u)) { return kRawRegion_DwemerRuin; }
         if (lum < 0.28f && abs(alb.r - alb.b) < 0.065f) { return kRawRegion_NordicBarrow; }
@@ -73,11 +73,11 @@ float3 rawEvalDungeonDlcBounceFloor(float3 alb, float3 worldN, float3 viewDirW, 
     } else if (regionId == kRawRegion_SoulCairn) {
         bounceTint = float3(0.016f, 0.011f, 0.026f) + float3(0.010f, 0.006f, 0.016f) * rim;
     } else if (isInt && regionId == kRawRegion_DwemerRuin) {
-        bounceTint = float3(0.020f, 0.015f, 0.009f) + float3(0.012f, 0.008f, 0.004f) * rim;
+        bounceTint = float3(0.009f, 0.007f, 0.004f) + float3(0.005f, 0.003f, 0.002f) * rim;
     } else if (isInt && (regionId == kRawRegion_NordicBarrow || regionId == kRawRegion_MineCaveHold)) {
-        bounceTint = float3(0.014f, 0.015f, 0.018f) + float3(0.008f, 0.007f, 0.006f) * rim;
+        bounceTint = float3(0.005f, 0.005f, 0.006f) + float3(0.003f, 0.003f, 0.003f) * rim;
     } else if (isInt && regionId == kRawRegion_IceCavern) {
-        bounceTint = float3(0.010f, 0.018f, 0.024f);
+        bounceTint = float3(0.004f, 0.009f, 0.013f);
     }
     return max(alb, 0.08f.xxx) * bounceTint * upWrap * distGate;
 }

@@ -469,26 +469,27 @@ void water(uint3 id : SV_DispatchThreadID) {
             float2 simFlowVel = 0.0f.xx;
             if (fluidWaterDomain.w > 0.5f && fluidWaterDomain.z > 0.0f) {
                 const float2 winUv = (wpW.xy - fluidWaterDomain.xy) * fluidWaterDomain.z;
-                if (winUv.x > 0.02f && winUv.x < 0.98f && winUv.y > 0.02f && winUv.y < 0.98f) {
-                    const float edgeFade = smoothstep(0.02f, 0.12f, winUv.x) * (1.0f - smoothstep(0.88f, 0.98f, winUv.x))
-                                         * smoothstep(0.02f, 0.12f, winUv.y) * (1.0f - smoothstep(0.88f, 0.98f, winUv.y));
+                const float2 relNorm = (winUv - 0.5f.xx) * 2.0f;
+                const float rNorm = length(relNorm);
+                if (rNorm < 0.95f) {
+                    const float edgeFade = 1.0f - smoothstep(0.52f, 0.94f, rNorm);
                     const float2 simUv = frac(wpW.xy * fluidWaterDomain.z);
                     float4 swState = SimWaterState.SampleLevel(SimWaterSamp, simUv, 0.0f);
                     float4 swNorm  = SimWaterNormal.SampleLevel(SimWaterSamp, simUv, 0.0f);
                     if (!all(isfinite(swState))) { swState = 0.0f.xxxx; }
                     if (!all(isfinite(swNorm)))  { swNorm  = float4(0.0f, 0.0f, 1.0f, 0.0f); }
-                    waveHeight3D += swState.x * (1.10f * edgeFade);
+                    waveHeight3D += clamp(swState.x, -6.0f, 6.0f) * (0.75f * edgeFade);
                     simFlowVel = swState.yz * edgeFade;
                     const float simSpd = length(simFlowVel);
                     riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.022f) * edgeFade));
-                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.25f), -1.2f.xx, 1.2f.xx);
-                    const float sweActivity = saturate(length(sweSlope) * 3.5f + abs(swState.x) * 0.45f + simSpd * 0.028f);
-                    const float sweNormWeight = edgeFade * lerp(0.55f, 0.95f, sweActivity);
-                    n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.15f)));
+                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.35f), -0.45f.xx, 0.45f.xx);
+                    const float sweActivity = saturate(length(sweSlope) * 2.4f + abs(swState.x) * 0.35f + simSpd * 0.024f);
+                    const float sweNormWeight = edgeFade * lerp(0.24f, 0.68f, sweActivity);
+                    n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.25f)));
                     // Smooth foam threshold so low-level SWE noise never draws faint white bands on calm rivers:
-                    simFoamLive = smoothstep(0.24f, 0.86f, saturate(max(swState.w, swNorm.w * 0.75f))) * edgeFade;
-                    jacobianFold = max(jacobianFold, smoothstep(0.28f, 0.85f, swNorm.w) * edgeFade * 0.55f);
-                    bowHit = max(bowHit, simFoamLive * 0.72f);
+                    simFoamLive = smoothstep(0.32f, 0.88f, saturate(max(swState.w, swNorm.w * 0.72f))) * edgeFade;
+                    jacobianFold = max(jacobianFold, smoothstep(0.34f, 0.86f, swNorm.w) * edgeFade * 0.48f);
+                    bowHit = max(bowHit, simFoamLive * 0.65f);
                 }
             }
             const float nvRaw = dot(n, v);
@@ -528,8 +529,8 @@ void water(uint3 id : SV_DispatchThreadID) {
                         const float3 hn = mats ? hitNormal(h, rdi) : -rdi;
                         sCol = mats ? shadeHit(hitPt, hn, hitAlbedo(h), float2(0.5f, 0.5f), true)
                                     : (0.25f * float3(ambient[0].w, ambient[1].w, ambient[2].w));
-                        const float reflFog = 1.0f - exp(-h.t * 0.00016f);
-                        sCol = lerp(max(sCol, farReflSky * 0.38f), farReflSky, saturate(reflFog));
+                        const float reflFog = 1.0f - exp(-h.t * 0.00022f);
+                        sCol = lerp(max(sCol, farReflSky * 0.48f), farReflSky, saturate(reflFog));
                     } else {
                         sCol = farReflSky;
                     }

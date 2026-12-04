@@ -74,7 +74,7 @@ float3 evalPlanckFlameRGB(float tempK)
     // Crisp incandescent white-gold core lift above 2250K while keeping 1100K..1900K rich amber-orange
     const float incanMix = smoothstep(2250.0f, 2850.0f, T) * 0.28f;
     const float3 heatedChroma = lerp(chroma, float3(1.0f, 0.90f, 0.68f), incanMix);
-    return min(heatedChroma * (gate * 1.18f * t4), float3(28.0f, 23.0f, 17.0f));
+    return min(heatedChroma * (gate * 1.48f * t4), float3(30.0f, 24.0f, 18.0f));
 }
 
 float fireCompHash31(float3 p)
@@ -320,7 +320,7 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float3 internalBounce = max(rad.rgb, 0.0f.xxx) * float3(1.18f, 0.56f, 0.18f) * (0.38f * edgeFade);
         const float3 sootScatter = sootAlbedo * sunLight + internalBounce * smoothstep(0.01f, 0.22f, soot);
 
-        const float3 stepRgb = trans * ((flameEmit + sparkEmit) * (ds * 0.062f)) + sootScatter * effSootAlpha;
+        const float3 stepRgb = trans * ((flameEmit + sparkEmit) * (ds * 0.088f)) + sootScatter * effSootAlpha;
         if (!any(isnan(stepRgb)) && !any(isinf(stepRgb))) {
             accumRgb += max(stepRgb, 0.0f.xxx);
         }

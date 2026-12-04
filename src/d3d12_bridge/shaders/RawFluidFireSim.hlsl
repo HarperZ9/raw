@@ -126,6 +126,11 @@ bool hasDebugOverlayBit()
     return (uint(boundsAndFlags.w + 0.5f) & 4u) != 0u;
 }
 
+float getRainIntensity01()
+{
+    return float((uint(boundsAndFlags.w + 0.5f) >> 8u) & 255u) * (1.0f / 255.0f);
+}
+
 bool isSolidVoxel(int3 id)
 {
     if (id.z < int(boundsAndFlags.x)) {
@@ -504,28 +509,39 @@ void cs_fire_forces_combust(uint3 tid : SV_DispatchThreadID)
     const float fBuoyZ = physicsA.y * (T - tAmb) - physicsA.z * soot;
     const float3 fBuoy = float3(0.0f, 0.0f, fBuoyZ);
 
-    // 3) Synoptic Cross-Wind Drag (stronger on lofted plume & smoke)
-    const float plumeMask = saturate((T - tAmb) * 0.002f + soot * 0.65f);
-    const float3 fWind = physicsA.w * plumeMask * (windAndAmbient.xyz - u);
+    // 3) Synoptic Cross-Wind Shear & Gust Bending (visibly blows outdoor flames and smoke plumes downwind)
+    const bool isInterior = hasCeilingBit();
+    const float rain01 = isInterior ? 0.0f : getRainIntensity01();
+    const float windGust = 0.72f + 0.56f * fireNoise3Grad(float3(wpForces.xy * 0.015f, dtAndTime.y * 1.45f)).x;
+    const float plumeMask = saturate((T - tAmb) * 0.0022f + soot * 0.72f);
+    const float3 fWind = physicsA.w * plumeMask * (windAndAmbient.xyz * windGust - u);
 
-    // Update velocity + gentle viscous damping
-    u += dt * (fVort + fBuoy + fWind);
+    // Update velocity + gentle viscous damping + rain downward momentum drag
+    u += dt * (fVort + fBuoy + fWind - float3(0.0f, 0.0f, rain01 * 18.0f * plumeMask));
     u *= exp(-max(physicsC.y, 0.0f) * dt);
 
-    // 4) Arrhenius Fuel Combustion: k(T) = A * exp(-Ta / T)
+    // 4) Arrhenius Fuel Combustion coupled to outdoor rainstorm oxygen/thermal quenching:
     const float arrA = max(physicsB.x, 0.0f);
     const float actTa = max(physicsB.y, 1.0f);
     const float heatQ = max(physicsB.z, 0.0f);
     const float sootYield = max(physicsB.w, 0.0f);
 
-    const float ignGate = smoothstep(520.0f, 760.0f, T);
+    const float rainSurvive = saturate(1.0f - smoothstep(0.45f, 0.88f, rain01));
+    const float ignGate = smoothstep(520.0f, 760.0f, T) * rainSurvive;
     const float rateK = arrA * exp(-min(actTa / max(T, 1.0f), 60.0f)) * ignGate;
     const float burnFrac = 1.0f - exp(-rateK * dt);
     const float burnedFuel = fuel * burnFrac;
-    const bool isInterior = hasCeilingBit();
 
-    fuel = max(0.0f, fuel - burnedFuel);
+    fuel = max(0.0f, fuel - burnedFuel) * exp(-rain01 * 2.2f * dt);
     T = min(T + heatQ * burnedFuel, 6500.0f);
+    // Rain quenching cools hot combustion and turns quenched heat into rising steam/smoke wisps!
+    if (rain01 > 0.04f && T > tAmb + 120.0f) {
+        const float quenchRate = rain01 * (1.15f + 3.40f * smoothstep(0.65f, 0.92f, rain01));
+        const float tAfterQuench = tAmb + (T - tAmb) * exp(-quenchRate * dt);
+        const float steamGen = saturate((T - tAfterQuench) * 0.0018f) * rain01;
+        soot = min(soot + steamGen, 4.0f);
+        T = tAfterQuench;
+    }
     const float effSootYield = isInterior ? (sootYield * 0.28f) : sootYield;
     soot = min(soot + effSootYield * burnedFuel, isInterior ? 0.85f : 4.0f);
     const float burnRate = burnedFuel / max(dt, 1.0e-4f);

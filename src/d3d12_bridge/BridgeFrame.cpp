@@ -507,34 +507,40 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
     LightingFluidInputs fi{};
     LightingPassFluidInputs(pass.get(), &fi);
 
-    // 1. Build 64^3 3D Eulerian Navier-Stokes Fire/Smoke params from verified warm lights + live wind:
+    // 1. Build 64^3 4D Weather-Reactive Eulerian Navier-Stokes Fire/Smoke params from verified warm lights + live wind & rain:
     FluidFireParams fp{};
     fp.cellSize = 4.0f; // 64 * 4 = 256u domain cube
     fp.dt = dtSec;
     fp.timeSec = fi.simTimeSec;
-    fp.windVelW[0] = isInterior ? 0.0f : std::clamp(fi.windXY[0] * 0.12f, -36.0f, 36.0f);
-    fp.windVelW[1] = isInterior ? 0.0f : std::clamp(fi.windXY[1] * 0.12f, -36.0f, 36.0f);
+    const float windBoost = 1.0f + std::clamp(fi.beaufortScale, 0.0f, 12.0f) * 0.14f;
+    fp.windVelW[0] = isInterior ? 0.0f : std::clamp(fi.windXY[0] * 0.24f * windBoost, -72.0f, 72.0f);
+    fp.windVelW[1] = isInterior ? 0.0f : std::clamp(fi.windXY[1] * 0.24f * windBoost, -72.0f, 72.0f);
     fp.windVelW[2] = 0.0f;
+    fp.windDrag = isInterior ? 0.65f : 1.55f;
+    fp.rainIntensity = isInterior ? 0.0f : std::clamp(fi.rainIntensity, 0.0f, 1.0f);
     fp.ambientTempK = std::clamp(fi.ambientTempC + 273.15f, 220.0f, 330.0f);
     fp.enableCeiling = isInterior;
     fp.jacobiIterations = 8u;
 
-    // Anchor domain around closest strictly-verified warm fire emitter within 1400u (falls back to camera pos):
+    // Rainstorm suppression: moderate rain damps & steams outdoor flames; massive rainstorms (>0.82) extinguish them!
+    const float extRainSurvive = isInterior ? 1.0f : std::clamp(1.0f - (fp.rainIntensity - 0.35f) * 1.85f, 0.0f, 1.0f);
+    const float windTiltX = isInterior ? 0.0f : std::clamp(fp.windVelW[0] * 0.012f, -0.65f, 0.65f);
+    const float windTiltY = isInterior ? 0.0f : std::clamp(fp.windVelW[1] * 0.012f, -0.65f, 0.65f);
+
+    // Anchor domain around closest verified warm fire emitter within 1400u (broadened to catch hearths, inn firepits & braziers):
     float anchorW[3] = {lighting.posAdjust[0], lighting.posAdjust[1], lighting.posAdjust[2]};
     float bestFireD2 = 1400.0f * 1400.0f;
     float minEmitterZ = lighting.posAdjust[2] - 110.0f;
     uint32_t emitCount = 0u;
     for (uint32_t i = 0; i < lighting.lightCount && emitCount < 16u; ++i) {
         const SceneLight& l = lighting.lights[i];
-        // Strict hearth/forge/torch chromaticity & radius gate:
-        // Rejects wide neutral room-fill lights (> 460u or weak chroma) and grounds emitters onto the fuel bed!
-        if (l.colour[0] > l.colour[1] * 1.32f && l.colour[0] > l.colour[2] * 2.40f &&
-            l.colour[0] > 0.50f && l.radius >= 50.0f && l.radius <= 460.0f) {
+        if (l.colour[0] > l.colour[1] * 1.16f && l.colour[0] > l.colour[2] * 1.65f &&
+            l.colour[0] > 0.35f && l.radius >= 40.0f && l.radius <= 680.0f) {
             const float wx = lighting.posAdjust[0] + l.position[0];
             const float wy = lighting.posAdjust[1] + l.position[1];
             const float wz = lighting.posAdjust[2] + l.position[2];
             const float d2 = l.position[0] * l.position[0] + l.position[1] * l.position[1] + l.position[2] * l.position[2];
-            const float emitZ = wz - (isInterior ? 32.0f : 42.0f);
+            const float emitZ = wz - (isInterior ? 26.0f : 38.0f);
             if (d2 < bestFireD2) {
                 bestFireD2 = d2;
                 anchorW[0] = wx; anchorW[1] = wy; anchorW[2] = emitZ;
@@ -544,13 +550,13 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
             em.posW[0] = wx;
             em.posW[1] = wy;
             em.posW[2] = emitZ;
-            em.radius = std::clamp(l.radius * 0.045f, 4.0f, 14.0f);
-            em.ignitionTempK = std::clamp(1950.0f + l.colour[0] * 850.0f, 1950.0f, 3200.0f);
-            em.fuelRate = isInterior ? 1.65f : 2.15f;
-            em.jetSpeed = isInterior ? 26.0f : 32.0f;
-            em.curlStrength = 16.0f;
-            em.jetDir[0] = 0.0f; em.jetDir[1] = 0.0f; em.jetDir[2] = 1.0f;
-            em.sootSeedRate = isInterior ? 0.04f : 0.22f;
+            em.radius = std::clamp(l.radius * 0.045f, 5.0f, 14.0f);
+            em.ignitionTempK = std::clamp((2050.0f + l.colour[0] * 920.0f) * (0.45f + 0.55f * extRainSurvive), 1400.0f, 3350.0f);
+            em.fuelRate = (isInterior ? 2.15f : 2.55f) * extRainSurvive;
+            em.jetSpeed = (isInterior ? 30.0f : 36.0f) * (0.35f + 0.65f * extRainSurvive);
+            em.curlStrength = 18.0f + (isInterior ? 0.0f : std::clamp(fi.beaufortScale * 1.6f, 0.0f, 14.0f));
+            em.jetDir[0] = windTiltX; em.jetDir[1] = windTiltY; em.jetDir[2] = 1.0f;
+            em.sootSeedRate = isInterior ? 0.06f : (0.24f + fp.rainIntensity * 0.45f);
         }
     }
     fp.emitterCount = emitCount;
@@ -2580,12 +2586,12 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
         : (!hasLiveSun && !(s.hasShadows && m->lighting.hasCascades));
     const void* terrainU = nullptr;
     size_t terrainUb = 0;
-    const bool runTerrain = !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && !isInterior &&
-                            !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
-                            LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
     static const int s_standaloneSims = GetPrivateProfileIntA("D3D12Bridge", "StandaloneSims", 0, "d3d11_proxy.ini");
     static const int s_fluidSim = GetPrivateProfileIntA("D3D12Bridge", "FluidSim", 1, "d3d11_proxy.ini");
     const bool allowStandalone = (s_standaloneSims != 0);
+    const bool runTerrain = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && !isInterior &&
+                            !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
+                            LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
     const bool runFluid = (s_fluidSim != 0) && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
     const bool runRadiance = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid &&
                              m->radianceReady && m->radianceHost.ScreenGIReady();

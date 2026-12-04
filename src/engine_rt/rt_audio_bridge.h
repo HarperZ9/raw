@@ -25,6 +25,9 @@ struct AudioBridgeInput {
     bool    menuPaused        = false;  // Pause/map/inventory menu active -> auto-mutes smoothly
     bool    liveAudioEnabled  = false;  // From raw_engine.ini [Audio] LiveAudioAmbience (default 0 = OFF)
     float   liveAudioGain     = 0.22f;  // From raw_engine.ini [Audio] LiveAudioGain [0.00..0.50]
+    float   timeOfDay01       = 0.5f;   // Normalized 24h game time [0..1]
+    float   playerSpeedUps    = 0.0f;   // Player horizontal movement speed (world units/sec)
+    float   combatTension01   = 0.0f;   // Live combat/alert tension [0..1]
 };
 
 struct AudioBridgeTelemetry {

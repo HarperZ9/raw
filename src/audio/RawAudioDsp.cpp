@@ -546,9 +546,19 @@ void SoundscapeSynth::Reset(uint32_t seed) {
     m_fireCrackBp.Reset();
     m_underwaterLpL.Reset();
     m_underwaterLpR.Reset();
+    m_rainHpL.Reset();
+    m_rainHpR.Reset();
+    m_thunderLp.Reset();
+    m_motionBp.Reset();
     m_crackleEnv  = 0.0f;
     m_crackleFreq = 2600.0f;
     m_cracklePan  = 0.0f;
+    m_wildlifeEnv  = 0.0f;
+    m_wildlifeFreq = 2200.0f;
+    m_wildlifePhase = 0.0f;
+    m_wildlifePan  = 0.0f;
+    m_wildlifeMode = 0.0f;
+    m_thunderEnv   = 0.0f;
     m_phaseSec    = 0.0;
     m_reverb.Reset();
 }
@@ -578,10 +588,27 @@ void SoundscapeSynth::SynthesizeStereo(const SoundscapeParams& params,
     const float waterAmp = ClampF(params.waterFlow01, 0.0f, 1.0f);
     const float uwGate   = ClampF(params.underwaterDepthM * 2.0f, 0.0f, 1.0f);
     const float master   = ClampF(params.masterGain, 0.0f, 2.0f);
+    const float rainAmp  = ClampF(params.rainIntensity01, 0.0f, 1.0f);
+    const float snowAmp  = ClampF(params.snowIntensity01, 0.0f, 1.0f);
+    const float wildAmp  = ClampF(params.wildlife01, 0.0f, 1.0f);
+    const float tod01    = ClampF(params.timeOfDay01, 0.0f, 1.0f);
+    const float moveAmp  = ClampF(params.actionMotion01, 0.0f, 1.0f);
+    const float combAmp  = ClampF(params.combatTension01, 0.0f, 1.0f);
+
+    const bool isCaveOrCrypt = (activeEnv == AcousticEnvironment::NordicStoneCrypt ||
+                                activeEnv == AcousticEnvironment::GlacierIceCavern);
+    const bool isDaytime     = (tod01 >= 0.25f && tod01 <= 0.78f);
 
     // Poisson crackle trigger probability per sample (~8..35 pops/sec proportional to fireIntensity)
     const float crackleProb = (fireAmp > 0.01f) ? ((8.0f + 27.0f * fireAmp) / fs) : 0.0f;
     const float crackleDecay = std::exp(-1.0f / (0.0045f * fs)); // ~4.5 ms crisp woody pop decay
+    const float wildProb = (wildAmp > 0.01f && uwGate < 0.2f)
+        ? ((isCaveOrCrypt ? 0.85f : (isDaytime ? 0.55f : 0.40f)) * wildAmp / fs)
+        : 0.0f;
+    const float thunderProb = (rainAmp > 0.55f && uwGate < 0.2f && !isCaveOrCrypt)
+        ? (0.06f * (rainAmp - 0.50f) / fs)
+        : 0.0f;
+    const float thunderDecay = std::exp(-1.0f / (1.85f * fs));
 
     for (size_t f = 0; f < frameCount; ++f) {
         const float t = float(m_phaseSec);
@@ -643,7 +670,105 @@ void SoundscapeSynth::SynthesizeStereo(const SoundscapeParams& params,
             mixR += wR * gainW;
         }
 
-        // 4. Underwater Muffled Hydrostatic Pressure Ambience
+        // 4. Weather Patter (Rain Droplets + Rolling Distant Thunder + Blizzard Crystal Hiss)
+        if ((rainAmp > 0.01f || snowAmp > 0.01f) && uwGate < 0.85f) {
+            const float nRainL = m_rng.NextSigned();
+            const float nRainR = m_rng.NextSigned();
+            float rBpL = 0.0f, rBpR = 0.0f, rHpL = 0.0f, rHpR = 0.0f;
+            const float dropCut = (rainAmp >= snowAmp) ? (2200.0f + 2600.0f * rainAmp) : (3800.0f + 2200.0f * snowAmp);
+            m_rainHpL.Process(nRainL, dropCut, 0.85f, fs, nullptr, &rBpL, &rHpL);
+            m_rainHpR.Process(nRainR, dropCut * 1.07f, 0.85f, fs, nullptr, &rBpR, &rHpR);
+            const float dryGate = (1.0f - 0.85f * uwGate);
+            const float pGain = (rainAmp * 0.20f + snowAmp * 0.09f) * dryGate;
+            mixL += (rBpL * 0.65f + rHpL * 0.35f) * pGain;
+            mixR += (rBpR * 0.65f + rHpR * 0.35f) * pGain;
+
+            if (thunderProb > 0.0f && m_rng.Next01() < thunderProb) {
+                m_thunderEnv = std::max(m_thunderEnv, 0.65f + 0.35f * m_rng.Next01());
+            }
+            if (m_thunderEnv > 1.0e-4f) {
+                float thLp = 0.0f;
+                m_thunderLp.Process(m_pinkWind.Next(m_rng) * m_thunderEnv, 72.0f + 45.0f * m_thunderEnv, 0.70f, fs, &thLp, nullptr, nullptr);
+                const float thSig = thLp * 0.42f * dryGate;
+                mixL += thSig;
+                mixR += thSig * 0.96f;
+                m_thunderEnv *= thunderDecay;
+            }
+        }
+
+        // 5. Biome & Time-of-Day Wildlife / Cavern Drips (Birds, Crickets, Wolves/Ravens, Echoing Water Drips)
+        if (wildAmp > 0.01f && uwGate < 0.25f) {
+            if (m_wildlifeEnv < 1.0e-3f && m_rng.Next01() < wildProb) {
+                m_wildlifeEnv   = 0.42f + 0.48f * m_rng.Next01();
+                m_wildlifePan   = m_rng.NextSigned() * 0.78f;
+                m_wildlifePhase = 0.0f;
+                if (isCaveOrCrypt) {
+                    m_wildlifeMode = 2.0f; // Resonant echoing cavern water drip
+                    m_wildlifeFreq = 980.0f + 920.0f * m_rng.Next01();
+                } else if (isDaytime && rainAmp < 0.45f) {
+                    m_wildlifeMode = 0.0f; // Nordic forest / meadow birdsong chirp
+                    m_wildlifeFreq = 2400.0f + 1900.0f * m_rng.Next01();
+                } else if (activeEnv == AcousticEnvironment::OpenWindyTundra || snowAmp > 0.15f) {
+                    m_wildlifeMode = 3.0f; // Distant northern wolf howl / raven call
+                    m_wildlifeFreq = 310.0f + 140.0f * m_rng.Next01();
+                } else {
+                    m_wildlifeMode = 1.0f; // Dusk/night meadow crickets
+                    m_wildlifeFreq = 3900.0f + 700.0f * m_rng.Next01();
+                }
+            }
+            if (m_wildlifeEnv > 1.0e-4f) {
+                float wSig = 0.0f;
+                if (m_wildlifeMode < 0.5f) {
+                    // Birdsong FM chirp (quick upward/downward pitch glide)
+                    const float fInst = m_wildlifeFreq * (1.0f + 0.28f * std::sin(kTwoPiF * 14.0f * t));
+                    m_wildlifePhase += kTwoPiF * fInst / fs;
+                    wSig = std::sin(m_wildlifePhase) * m_wildlifeEnv * 0.095f;
+                    m_wildlifeEnv *= std::exp(-1.0f / (0.11f * fs));
+                } else if (m_wildlifeMode < 1.5f) {
+                    // Evening cricket rhythmic trill
+                    const float pulse = 0.5f + 0.5f * std::sin(kTwoPiF * 28.0f * t);
+                    m_wildlifePhase += kTwoPiF * m_wildlifeFreq / fs;
+                    wSig = std::sin(m_wildlifePhase) * pulse * m_wildlifeEnv * 0.055f;
+                    m_wildlifeEnv *= std::exp(-1.0f / (0.28f * fs));
+                } else if (m_wildlifeMode < 2.5f) {
+                    // Cavern/ice-cave water droplet plink (rapid upward pitch bend)
+                    const float fInst = m_wildlifeFreq * (1.0f + 0.65f * (1.0f - m_wildlifeEnv));
+                    m_wildlifePhase += kTwoPiF * fInst / fs;
+                    wSig = std::sin(m_wildlifePhase) * m_wildlifeEnv * 0.14f;
+                    m_wildlifeEnv *= std::exp(-1.0f / (0.045f * fs));
+                } else {
+                    // Distant northern wolf howl (slow resonant pitch arch)
+                    const float fInst = m_wildlifeFreq * (0.86f + 0.24f * std::sin(kPiF * ClampF(1.0f - m_wildlifeEnv, 0.0f, 1.0f)));
+                    m_wildlifePhase += kTwoPiF * fInst / fs;
+                    wSig = (std::sin(m_wildlifePhase) * 0.72f + std::sin(2.0f * m_wildlifePhase) * 0.28f) * m_wildlifeEnv * 0.075f;
+                    m_wildlifeEnv *= std::exp(-1.0f / (0.95f * fs));
+                }
+                const float gW = wildAmp * (1.0f - uwGate);
+                mixL += wSig * gW * (0.55f - 0.45f * m_wildlifePan);
+                mixR += wSig * gW * (0.55f + 0.45f * m_wildlifePan);
+            }
+        }
+
+        // 6. Action Movement Air-Rush & Combat Tension Sub-Harmonic Bed
+        if ((moveAmp > 0.02f || combAmp > 0.02f) && uwGate < 0.75f) {
+            if (moveAmp > 0.02f) {
+                float mBp = 0.0f;
+                const float strideMod = 0.72f + 0.28f * std::sin(kTwoPiF * (1.8f + 1.4f * moveAmp) * t);
+                m_motionBp.Process(m_pinkWind.Next(m_rng), 280.0f + 540.0f * moveAmp, 1.4f, fs, nullptr, &mBp, nullptr);
+                const float mSig = mBp * 0.15f * moveAmp * strideMod * (1.0f - uwGate);
+                mixL += mSig;
+                mixR += mSig;
+            }
+            if (combAmp > 0.02f) {
+                const float pulse = 0.65f + 0.35f * std::sin(kTwoPiF * 1.45f * t);
+                const float drone = (std::sin(kTwoPiF * 55.0f * t) * 0.65f + std::sin(kTwoPiF * 82.41f * t) * 0.35f)
+                                  * (0.075f * combAmp * pulse * (1.0f - uwGate));
+                mixL += drone;
+                mixR += drone;
+            }
+        }
+
+        // 7. Underwater Muffled Hydrostatic Pressure Ambience
         if (uwGate > 0.01f) {
             const float pressNoise = m_pinkWater.Next(m_rng) * 0.45f * uwGate;
             float lpL = 0.0f, lpR = 0.0f;

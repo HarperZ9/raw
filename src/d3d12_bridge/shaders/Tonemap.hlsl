@@ -483,11 +483,11 @@ float4 main(In i) : SV_Target {
         // 580nm warm-amber inner scatter, 460nm absorbed by anti-halation backing; strictly >1.55 HDR peaks and
         // energy-capped so dark mist & cyan ice caves stay 100% pure with zero artificial washout!).
         const float warmMask = saturate((bloom.r - bloom.b * 0.85f) * 3.5f);
-        const float hPeakCore = saturate((bloomLum - 1.55f) * 0.35f);
-        const float hPeakIn   = saturate((hLumIn   - 1.55f) * 0.30f);
-        const float hPeakOut  = saturate((hLumOut  - 1.75f) * 0.28f);
-        const float3 halRaw = float3(1.10f, 0.42f, 0.06f) * (warmMask * (hPeakCore * 0.075f + hPeakIn * 0.055f))
-                            + float3(1.04f, 0.14f, 0.02f) * (warmMask * hPeakOut * 0.048f);
+        const float hPeakCore = saturate((bloomLum - 2.65f) * 0.24f);
+        const float hPeakIn   = saturate((hLumIn   - 2.65f) * 0.20f);
+        const float hPeakOut  = saturate((hLumOut  - 2.95f) * 0.18f);
+        const float3 halRaw = float3(1.10f, 0.42f, 0.06f) * (warmMask * (hPeakCore * 0.035f + hPeakIn * 0.024f))
+                            + float3(1.04f, 0.14f, 0.02f) * (warmMask * hPeakOut * 0.022f);
         const float3 halation = halRaw / (1.0f + max(halRaw.r, max(halRaw.g, halRaw.b)) * 1.25f);
         float3 anaAcc = 0.0f.xxx;
         // Suppress horizontal anamorphic lens bar smoothly on indoor scenes (zero glare bars across tavern wall candles!)
@@ -519,9 +519,9 @@ float4 main(In i) : SV_Target {
             const float gScale = 0.35f + float(gi) * 0.24f;
             const float2 gUv = saturate(0.5f.xx - cVec * gScale);
             const float2 disp = cVec * (0.006f * float(gi));
-            const float rC = max(Bloom.Sample(S0, saturate(gUv + disp)).r - 2.45f, 0.0f);
-            const float gC = max(Bloom.Sample(S0, gUv).g - 2.45f, 0.0f);
-            const float bC = max(Bloom.Sample(S0, saturate(gUv - disp)).b - 2.45f, 0.0f);
+            const float rC = max(Bloom.Sample(S0, saturate(gUv + disp)).r - 3.60f, 0.0f);
+            const float gC = max(Bloom.Sample(S0, gUv).g - 3.60f, 0.0f);
+            const float bC = max(Bloom.Sample(S0, saturate(gUv - disp)).b - 3.60f, 0.0f);
             const float3 gCol = float3(rC, gC, bC);
             const float3 gTint = gi == 1 ? float3(1.04f, 0.99f, 0.92f)
                                : (gi == 2 ? float3(0.97f, 1.00f, 1.03f)
@@ -545,14 +545,12 @@ float4 main(In i) : SV_Target {
                 }
             }
         }
-        ovAdd += min((lensAcc * 0.022f + haloCol * 0.010f * centerClear * saturate(1.0f - cDist * 1.35f) + starAcc) * clamp(RQ.w, 0.0f, 2.5f), 0.16f.xxx);
+        ovAdd += min((lensAcc * 0.010f + haloCol * 0.004f * centerClear * saturate(1.0f - cDist * 1.35f) + starAcc * 0.45f) * clamp(RQ.w, 0.0f, 2.5f), 0.08f.xxx);
     }
     if ((ovMask & 8u) != 0u) {
-        // Layer 4 (OV4): High-threshold optical highlight diffusion (>1.85 HDR ONLY: flames, sun, spells).
-        // Previously used (bloom - 0.10) which leaked Skyrim's blurry 2011 vanilla bloom onto banners (15.26.57),
-        // bowls (15.26.44), plaster walls (15.27.06) & ice caves!
-        const float3 proMist = max(bloom - 1.85f.xxx, 0.0f.xxx) * float3(1.02f, 1.00f, 0.98f);
-        ovAdd += proMist * (0.045f * clamp(RQ.w, 0.0f, 2.5f));
+        // Layer 4 (OV4): Suppress vanilla 2011 Bloom buffer bleed completely below 3.40 HDR peaks.
+        const float3 proMist = max(bloom - 3.40f.xxx, 0.0f.xxx) * float3(1.02f, 1.00f, 0.98f);
+        ovAdd += proMist * (0.016f * clamp(RQ.w, 0.0f, 2.5f));
     }
     // Energy-conserving optical bloom/lens screen-blend: prevents bloom from pushing bright snow or coastal horizons into whiteout.
     const float3 cappedAdd = ovAdd / (1.0f + max(ovAdd.r, max(ovAdd.g, ovAdd.b)) * 1.35f);

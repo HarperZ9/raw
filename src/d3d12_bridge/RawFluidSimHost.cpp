@@ -685,10 +685,13 @@ void RawFluidSimHost::StepFire(ID3D12GraphicsCommandList* cmd, const FluidFirePa
     cb.physicsC[2] = params.enableCeiling ? std::max(rawSootDamping, 1.65f) : rawSootDamping;
     cb.physicsC[3] = std::clamp(sanitizeFinite(params.thermalExpansion, 1.65f), 0.0f, 12.0f);
 
+    const float rainClamped = params.enableCeiling ? 0.0f : std::clamp(sanitizeFinite(params.rainIntensity, 0.0f), 0.0f, 1.0f);
+    const uint32_t rainQ = static_cast<uint32_t>(std::lround(rainClamped * 255.0f)) & 255u;
     const uint32_t flagBits = (m_fireResetNext ? 1u : 0u)
                             | (params.enableCeiling ? 2u : 0u)
                             | (params.debugOverlayMode ? 4u : 0u)
-                            | (params.bypassDebugView ? 8u : 0u);
+                            | (params.bypassDebugView ? 8u : 0u)
+                            | (rainQ << 8u);
     cb.boundsAndFlags[0] = floorZLocal;
     cb.boundsAndFlags[1] = ceilingZLocal;
     cb.boundsAndFlags[2] = std::clamp(sanitizeFinite(params.scatterExtinction, 1.65f), 0.25f, 8.0f);

@@ -164,15 +164,16 @@ float4 froxel_inject(float4 at : SV_Position) : SV_Target0 {
     const float3 pRelCenter = eye + farDir * (zCenter / cosView);
     const float3 wp = pRel + camPosW.xyz;
 
-    // 3D heterogeneous world-space participating media density across 24u..42,000u:
-    // Physically calibrated Beer-Lambert extinction (sigma) with Wave 51 altitude-stratified mountain/valley mist,
-    // pause-aware 3D curl wisps, and unified cloudShadowN volumetric light-and-shadow shafts (suppressed indoors!).
+    // True 4D (3D + time) curl-advected participating media density across 24u..42,000u:
+    // Wind-driven synoptic drift + 4D turbulent eddies + valley cold-air pooling + altitude stratification.
     const bool isInt = (sunColour.w < 0.5f);
     const float simTime = (physWorld[0].x > 1.0e-4f) ? physWorld[0].x : camPosW.w;
     const float weatherDens = 1.0f + weather.w * 1.65f + weather.z * 1.95f + saturate(clouds.x - 0.30f) * 0.85f;
-    const float3 drift = wp * 0.00032f + float3(cloudWind.xy * simTime * 0.00012f, 0.0f);
-    const float curlWarp = (cNoise(drift * 1.35f + 3.1f) - 0.5f) * 0.48f;
-    const float mist3D = 0.42f + 0.92f * (cNoise(drift + curlWarp) * 0.56f + cNoise(drift * 2.4f + 7.1f) * 0.29f + cNoise(drift * 5.0f - 4.3f) * 0.15f);
+    const float3 windAdv4D = float3(cloudWind.xy * simTime * 0.00018f, sin(simTime * 0.09f) * 0.035f);
+    const float3 drift = wp * 0.00032f - windAdv4D;
+    const float4 curl4D = rawNoise3Grad(drift * 1.35f + float3(3.1f, -2.7f, simTime * 0.018f));
+    const float3 curlShift = float3(curl4D.z - curl4D.w, curl4D.w - curl4D.y, curl4D.y - curl4D.z) * 0.42f;
+    const float mist3D = 0.42f + 0.92f * (cNoise(drift + curlShift) * 0.54f + cNoise(drift * 2.4f - curlShift * 0.6f + float3(7.1f, 3.3f, simTime * 0.032f)) * 0.30f + cNoise(drift * 5.0f - float3(4.3f, 2.1f, -simTime * 0.048f)) * 0.16f);
     // Low-lying rolling 3D ground & river-basin fog banks anchored to LIVE engine tidal water height
     // (Wave 35 fix: replaces waterA.w glint-strength bug with exact rawLiveWaterZ(engineWorld, physWorld[0])!)
     // + Daylight Video Rule VW-1: interactive actor-wake fog clearing that parts around moving bodies and heals!
@@ -298,18 +299,12 @@ float4 froxel_inject(float4 at : SV_Position) : SV_Target0 {
         float3 uSunFr, uSkyZFr, uSkyHFr, uAmbUpFr, uAmbDnFr;
         evalWorldAtmosphere(uSunFr, uSkyZFr, uSkyHFr, uAmbUpFr, uAmbDnFr);
         const float3 syncSunFr = lerp(physSun, uSunFr, 0.65f);
-        const float overcastFr = saturate((clouds.x - 0.55f) * 1.95f + weather.w * 0.52f + weather.z * 0.45f);
-        const float hLumFr = max(dot(hSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
-        const float3 skyDeSat = lerp(hSky, hLumFr.xxx * float3(0.88f, 0.94f, 1.04f), overcastFr * 0.72f);
-        const float3 syncSkyFr = lerp(skyDeSat, lerp(uSkyHFr, uSkyZFr, saturate(max(farDir.z, 0.0f) * 2.2f)), 0.28f) * 0.88f;
-        // Exact night horizon match so night mountain fogs stay deep indigo instead of bright grey-blue:
-        const float3 ambSkyFr = max(float3(ambient[0].z + ambient[0].w, ambient[1].z + ambient[1].w, ambient[2].z + ambient[2].w), 0.025f.xxx);
-        const float3 nightFogCol = lerp(float3(0.026f, 0.042f, 0.074f), ambSkyFr * float3(0.62f, 0.68f, 0.78f), saturate(clouds.x * 0.85f + weather.z * 0.50f) * 0.80f);
-        // Disciplined twilight luminance envelope (prevents bright hazy mountain fogs during sunrise/sunset shifts!):
-        const float todAmbGain = lerp(1.0f, 0.62f, twilightW) * lerp(0.46f, 0.94f, cs);
-        // Wave 92 Fix #2: Warm mid-distance clear-day fog in-scatter so Riften autumn birches stay golden (not pale-blue wash)
-        const float3 midWarmTintW92 = lerp(1.0f.xxx, float3(1.08f, 1.02f, 0.84f), clearDayMidW92 * (1.0f - nightW) * 0.65f);
-        const float3 ambInScat = lerp(syncSkyFr * todAmbGain * midWarmTintW92, nightFogCol, nightW);
+        const float overcastFr = saturate((clouds.x - 0.42f) * 1.85f + weather.w * 0.58f + weather.z * 0.62f);
+        // Single-source-of-truth unified horizon fog color synchronized 1:1 with LightFog.hlsl and Clouds.hlsl:
+        const float3 syncSkyFr = evalUnifiedHorizonFogColor(farDir, hSky);
+        const float todAmbGain = lerp(1.0f, 0.68f, twilightW) * lerp(0.54f, 0.96f, cs);
+        const float3 midWarmTintW92 = lerp(1.0f.xxx, float3(1.06f, 1.01f, 0.88f), clearDayMidW92 * (1.0f - nightW) * (1.0f - overcastFr) * 0.55f);
+        const float3 ambInScat = syncSkyFr * lerp(todAmbGain, 1.0f, nightW) * midWarmTintW92;
         // Wave 71 + Wave 76: Dynamically lit 3D solar in-scattering with energy-conserving two-order cloud-crepuscular shafts:
         const float3 crepSunFr = evalSpectralCrepuscularCoupling(syncSunFr, syncSkyFr, hTrans, cs, aElevF, cosT, overcastFr, nightW);
         const float crepPhaseW76 = rawEvalCrepuscularPhase(cosT, localOd, cs);

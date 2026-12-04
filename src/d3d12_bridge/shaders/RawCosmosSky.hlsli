@@ -649,18 +649,18 @@ float3 rawCosmosSolarDiskAndCorona(float3 rayDir, float3 sunDir, float cloudCove
             // Soft chromospheric rose-gold inner rim right at rNorm ~ 1.0:
             const float chromoRim = exp(-pow((rNorm - 1.02f) / 0.18f, 2.0f)) * 0.22f;
             const float3 diskCol = lerp(limbTint, coreTint, pow(mu, 0.65f)) * eddingtonLimb;
-            outSun += (diskCol * (2.65f * diskEdge) + float3(1.12f, 0.58f, 0.34f) * chromoRim)
-                    * (dayW * (1.0f - saturate(cloudCover) * 0.88f) * horSoft);
+            outSun += (diskCol * (1.25f * diskEdge) + float3(1.06f, 0.58f, 0.34f) * (chromoRim * 0.55f))
+                    * (dayW * (1.0f - saturate(cloudCover) * 0.94f) * horSoft);
         }
     }
 
     // 2) Smooth C1 Inverse-Power Chromospheric & Atmospheric Mie Corona Glow:
-    //    Transitions seamlessly outward from the solar limb with zero hard ring discontinuity!
+    //    Attenuated cleanly under overcast cloud cover to prevent double-stacked solar whiteout!
     const float rInner = 0.022f;
     const float rOuter = lerp(0.145f, 0.215f, saturate(cloudCover * 0.65f + snow01 * 0.35f));
-    const float innerCorona = pow(1.0f + (ang * ang) / (rInner * rInner), -1.85f) * 0.28f;
-    const float mieAureole  = pow(1.0f + (ang * ang) / (rOuter * rOuter), -1.25f) * 0.068f;
-    outSun += coronaTint * ((innerCorona + mieAureole) * dayW * clearFactor * horSoft);
+    const float innerCorona = pow(1.0f + (ang * ang) / (rInner * rInner), -1.85f) * 0.12f;
+    const float mieAureole  = pow(1.0f + (ang * ang) / (rOuter * rOuter), -1.25f) * 0.028f;
+    outSun += coronaTint * ((innerCorona + mieAureole) * dayW * (1.0f - saturate(cloudCover) * 0.90f) * horSoft);
 
     return outSun;
 }

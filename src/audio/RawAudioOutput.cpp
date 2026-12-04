@@ -58,6 +58,10 @@ inline AudioSceneState ClampSceneState(const AudioSceneState& in) noexcept {
     s.waterIntensity01 = ClampF(std::isfinite(s.waterIntensity01) ? s.waterIntensity01 : 0.0f, 0.0f, 1.0f);
     s.underwater01     = ClampF(std::isfinite(s.underwater01) ? s.underwater01 : 0.0f, 0.0f, 1.0f);
     s.masterGain       = ClampF(std::isfinite(s.masterGain) ? s.masterGain : 0.0f, 0.0f, RawAudioOutput::kMaxMasterGain);
+    s.wildlife01       = ClampF(std::isfinite(s.wildlife01) ? s.wildlife01 : 0.0f, 0.0f, 1.0f);
+    s.timeOfDay01      = ClampF(std::isfinite(s.timeOfDay01) ? s.timeOfDay01 : 0.5f, 0.0f, 1.0f);
+    s.actionMotion01   = ClampF(std::isfinite(s.actionMotion01) ? s.actionMotion01 : 0.0f, 0.0f, 1.0f);
+    s.combatTension01  = ClampF(std::isfinite(s.combatTension01) ? s.combatTension01 : 0.0f, 0.0f, 1.0f);
     return s;
 }
 
@@ -173,6 +177,11 @@ struct RawAudioOutput::Impl {
     float                  smFire01      = 0.0f;
     float                  smWater01     = 0.0f;
     float                  smUnderwater  = 0.0f;
+    float                  smRain01      = 0.0f;
+    float                  smSnow01      = 0.0f;
+    float                  smWildlife01  = 0.0f;
+    float                  smMotion01    = 0.0f;
+    float                  smCombat01    = 0.0f;
     float                  smOutGain     = 0.0f; // Starts at 0.0 for click-free fade-in!
 
     // Dual-bus SoundscapeSynth for click-free 80 ms equal-power environment crossfading
@@ -324,6 +333,11 @@ struct RawAudioOutput::Impl {
             smFire01     += (targetFire   - smFire01) * blockAlpha;
             smWater01    += (targetWater  - smWater01) * blockAlpha;
             smUnderwater += (targetUw     - smUnderwater) * blockAlpha;
+            smRain01     += (target.rain01 - smRain01) * blockAlpha;
+            smSnow01     += (target.snow01 - smSnow01) * blockAlpha;
+            smWildlife01 += (target.wildlife01 - smWildlife01) * blockAlpha;
+            smMotion01   += (target.actionMotion01 - smMotion01) * blockAlpha;
+            smCombat01   += (target.combatTension01 - smCombat01) * blockAlpha;
 
             SoundscapeParams pActive{};
             pActive.environment      = activeEnv;
@@ -336,6 +350,12 @@ struct RawAudioOutput::Impl {
                                          : (smUnderwater * 0.45f);
             pActive.masterGain       = 1.0f; // Final smoothed masterGain applied per-sample below
             pActive.enableReverb     = true;
+            pActive.rainIntensity01  = smRain01;
+            pActive.snowIntensity01  = smSnow01;
+            pActive.wildlife01       = smWildlife01;
+            pActive.timeOfDay01      = target.timeOfDay01;
+            pActive.actionMotion01   = smMotion01;
+            pActive.combatTension01  = smCombat01;
 
             scratchA.resize(n * 2u);
             SoundscapeSynth& curSynth  = activeIsA ? busA : busB;

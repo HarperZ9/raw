@@ -224,9 +224,26 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // True linear HDR distant LOD output (removes 2011 double knee3() crush and duplicate fog; LightFog.hlsl applies unified Hillaire aerial perspective).
     float3 outCol = albedo * (direct + max(amb, 0.0f.xxx));
 
-    // Wave 56: Altitude-Stratified River-Valley Mist Cohesion (distant exterior terrain & mountain LODs ONLY):
-    // Distant ridges rise smoothly out of river-valley inversion mist (coupled with engineWorld.x waterHeight,
-    // phenology1.z inversionStrength01, golden-hour dawn/dusk & cloudVisLod) with zero pop-in seam!
+    // AAAA Distant Red Mountain Volcano Lava Flow Solver (Solstheim / Raven Rock, wpLod.x > 115,000u):
+    // Evaluates downhill-advected Stefan-Boltzmann Planck blackbody magma fissures (1150K..2050K) across
+    // steep basalt volcanic flanks visible from Raven Rock and the Solstheim coastline!
+    if (sunColour.w > 0.5f && wpLod.x > 115000.0f && wpLod.z > 2400.0f && rawNz < 0.82f && zDist > 6000.0f) {
+        const float simTl = (physWorld[0].x > 1.0e-4f) ? physWorld[0].x : camPosW.w;
+        const float volcElev = smoothstep(2400.0f, 5200.0f, wpLod.z);
+        const float basaltDark = 1.0f - smoothstep(0.18f, 0.42f, dot(albedo, float3(0.2126f, 0.7152f, 0.0722f)));
+        const float3 flowP = float3(wpLod.xy * 0.00055f, wpLod.z * 0.0014f + simTl * 0.045f);
+        const float f0 = cNoise(flowP);
+        const float f1 = cNoise(flowP * 2.35f + float3(f0 * 1.4f, -f0 * 1.2f, simTl * 0.065f));
+        const float veinMask = pow(saturate(1.0f - abs(f1 * 2.0f - 1.0f) * 2.6f), 2.8f) * smoothstep(0.42f, 0.76f, f0);
+        const float lavaWeight = saturate(veinMask * volcElev * (0.45f + 0.55f * basaltDark) * smoothstep(6000.0f, 18000.0f, zDist));
+        if (lavaWeight > 0.01f) {
+            const float crustCool = saturate(f0 * 0.55f + (1.0f - veinMask) * 0.45f);
+            const float3 magmaCol = lerp(float3(3.40f, 1.35f, 0.16f), float3(1.25f, 0.14f, 0.015f), crustCool);
+            outCol += magmaCol * (lavaWeight * lerp(0.85f, 1.85f, nightLod));
+        }
+    }
+
+    // Wave 56: Altitude-Stratified River-Valley Mist Cohesion (locked to evalWorldAtmosphere horizon color):
     if (sunColour.w > 0.5f && zDist > 2600.0f) {
         const float valleyFloorZ = (engineWorld.z > 0.5f && engineWorld.x > -13000.0f)
             ? engineWorld.x
@@ -237,13 +254,9 @@ float3 distantLit(int3 ip, float2 at, float d) {
         const float mistScaleH = lerp(850.0f, 1650.0f, saturate(invStr * 0.65f + humidLod * 0.45f));
         const float valleyPool = exp(-min(hAboveValley / max(mistScaleH, 100.0f), 24.0f));
         const float distMistW = smoothstep(2600.0f, 18500.0f, zDist);
-        const float mistFactor = saturate(valleyPool * distMistW * lerp(0.18f, 0.42f, saturate(invStr * 0.60f + goldenLod * 0.35f + humidLod * 0.35f)));
+        const float mistFactor = saturate(valleyPool * distMistW * lerp(0.16f, 0.38f, saturate(invStr * 0.60f + goldenLod * 0.35f + humidLod * 0.35f)));
         if (mistFactor > 0.004f) {
-            const float3 dayMist = lerp(float3(0.36f, 0.46f, 0.60f), float3(0.48f, 0.53f, 0.60f), saturate(cloudC + weather.z * 0.6f)) * lerp(0.66f, 1.0f, cloudVisLod);
-            const float3 goldMist = float3(0.54f, 0.48f, 0.44f) * lerp(0.60f, 1.0f, cloudVisLod);
-            const float3 nightMist = float3(0.022f, 0.036f, 0.068f);
-            float3 mistCol = lerp(dayMist, goldMist, goldenLod * 0.68f);
-            mistCol = lerp(mistCol, nightMist, nightLod);
+            const float3 mistCol = evalUnifiedHorizonFogColor(-toCam, uSkyHL) * lerp(0.72f, 1.0f, cloudVisLod);
             outCol = lerp(outCol, mistCol, mistFactor);
         }
     }

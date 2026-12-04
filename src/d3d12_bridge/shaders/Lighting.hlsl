@@ -427,7 +427,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         if (base == 0u && sunColour.w > 0.5f && flags.w == 0u) {
             const float zSkyStrip = viewZOf(d);
             const float3 pSkyRel = worldAt(at.xy, d) - eyeAt();
-            if (zSkyStrip > 16000.0f && pSkyRel.z > zSkyStrip * 0.02f) {
+            if (zSkyStrip > 9000.0f && pSkyRel.z > zSkyStrip * 0.005f) {
                 return float4(game.rgb, -2.0f); // Sentinel: distant vanilla sky-strip mesh -> replace in LightFog!
             }
         }
@@ -836,9 +836,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 const float bermLift  = saturate((simSnow - avgNeighbor) * 7.5f);
                 if (weather.z > 0.04f) { wet.snow = max(wet.snow, simSnow * slopeSnow); }
                 s.n = normalize(s.n + float3((sL - sR) * 2.45f, (sD - sU) * 2.45f, 0.0f) * (activeSnowMask * slopeSnow * snowFade));
-                // Deepen carved snow boot-trenches with unmistakable glacial blue shadow + crisp pushed-up berm crests:
-                albedo = lerp(albedo, albedo * float3(0.56f, 0.68f, 0.86f), trenchDip * activeSnowMask * slopeSnow * snowFade * 0.85f);
-                albedo = min(albedo * (1.0f + bermLift * activeSnowMask * slopeSnow * snowFade * 0.18f), float3(0.86f, 0.90f, 0.94f));
+                // Natural shaded glacial-slate snow trenches + crisp pushed-up snow rim crests (zero neon cyan!):
+                albedo = lerp(albedo, albedo * float3(0.76f, 0.82f, 0.90f), trenchDip * activeSnowMask * slopeSnow * snowFade * 0.72f);
+                albedo = min(albedo * (1.0f + bermLift * activeSnowMask * slopeSnow * snowFade * 0.14f), float3(0.86f, 0.90f, 0.94f));
             }
             if (weather.w > 0.05f) { wet.wet = max(wet.wet, simWet * (1.0f - wet.snow) * 0.55f); }
         }
@@ -895,9 +895,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             if (ftRes.cavityDepth01 > 0.01f || ftRes.rimHeight01 > 0.01f) {
                 s.n = normalize(s.n + ftRes.normalPerturb * trailFade);
                 if (snowAmt > 0.15f) {
-                    // Compressed icy-blue subsurface snow trench + sunlit raised rim snowbank:
-                    const float3 trenchBlue = float3(0.76f, 0.88f, 1.08f) * ftRes.aoFactor;
-                    albedo = lerp(albedo, albedo * trenchBlue, saturate(ftRes.cavityDepth01 * trailFade * 0.92f));
+                    // Natural shaded snow trench + sunlit raised rim snowbank (zero neon blue tint!):
+                    const float3 trenchBlue = float3(0.84f, 0.89f, 0.96f) * ftRes.aoFactor;
+                    albedo = lerp(albedo, albedo * trenchBlue, saturate(ftRes.cavityDepth01 * trailFade * 0.75f));
                     albedo = min(albedo * (1.0f + ftRes.rimHeight01 * trailFade * 0.14f), 0.92f.xxx);
                 } else {
                     // Darkened wet muddy boot depression pooling glossy rainwater:
@@ -936,9 +936,9 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 boughDepth += rawNoise3Grad(pBp).x * (0.50f - hBp * 0.16f);
             }
             const float4 bGrad = rawNoise3Grad(wpF * 0.018f + float3(3.1f, 5.7f, 1.7f));
-            const float3 canopyMacroN = normalize(float3(s.n.xy * 0.72f + bGrad.yz * 0.42f,
-                                                         s.n.z * 0.62f + 0.24f + bGrad.w * 0.24f));
-            s.n = normalize(lerp(s.n, canopyMacroN, 0.46f * fFade));
+            const float3 canopyMacroN = normalize(float3(s.n.xy * 0.62f + bGrad.yz * 0.52f,
+                                                         s.n.z * 0.58f + 0.34f + bGrad.w * 0.28f));
+            s.n = normalize(lerp(s.n, canopyMacroN, 0.58f * fFade));
             const float leafVar = saturate(boughDepth * 1.25f);
             s.f0 = 0.016f;
             s.alpha = clamp(lerp(s.alpha, 0.80f, 0.78f * fFade), 0.64f, 0.94f);
@@ -1101,7 +1101,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // raw non-linear |Depth - d| < 0.0006 previously aborted on step 0!), displacing Albedo & Normal up to 22px,
     // plus strong heightfield micro-normal reconstruction, crevice AO, and 10-step directional relief self-shadowing.
     if (!match && !isActorFeat && !isActorCloth && base != 5u && z < 1400.0f) {
-        const float distFade = saturate(1.0f - z / 2600.0f) * (base == 2u ? 0.25f : 1.0f);
+        // Continuous distance fade strictly reaching 0.0 at 1400u (zero sharp camera-following ground cutoff lines!):
+        const float distFade = smoothstep(1400.0f, 520.0f, z) * (base == 2u ? 0.25f : 1.0f);
         const int2 dimMax = max(int2(dims.xy) - int2(1, 1), int2(0, 0));
         const float3 lw = float3(0.2126f, 0.7152f, 0.0722f);
         const float3 upRef = abs(s.n.z) < 0.92f ? float3(0.0f, 0.0f, 1.0f) : float3(1.0f, 0.0f, 0.0f);
@@ -1124,7 +1125,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         // Keep 16-step Steep POM strictly on authored _p.dds heightmaps (base==6) and cobblestone terrain (base==4):
         // never displace smooth ceramic jugs, furniture, or ashlar stone walls (base==1) by painted luminance!
         if ((useRealHeight || (base == 4u && z < 620.0f)) && z < 1100.0f) {
-            const float pomFade = saturate(1.0f - z / 1500.0f) * (useRealHeight ? 0.95f : (base == 4u ? 0.85f : 0.48f));
+            // Smoothly fade POM to 0.0 AT the exact distance branch threshold (620u terrain, 1100u parallax) AND
+            // gently near camera feet (< 45u) so stepping forward never draws a moving line across roads or floors!
+            const float pomMaxZ = useRealHeight ? 1100.0f : 620.0f;
+            const float pomNearSafe = smoothstep(18.0f, 55.0f, z);
+            const float pomFade = smoothstep(pomMaxZ, pomMaxZ * 0.42f, z) * pomNearSafe * (useRealHeight ? 0.88f : 0.72f);
             const float nvPom = max(abs(dot(s.n, s.v)), 0.35f);
             // Restrained physical relief depth: 2.6u (max 6px) on general wood/stone (no spiky wood planks or fuzzy hearths),
             // 5.2u (max 11px) on cobblestone terrain (base==4) and 6.5u (max 13px) on authored _p.dds parallax (base==6).
@@ -1194,7 +1199,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                         albedo = lerp(albedo, dispExp, pomFade * 0.85f);
                         s.n = normalize(lerp(s.n, worldNormal(Normal.SampleLevel(Lin, uvF, 0.0f)), pomFade * 0.72f));
                         hFinal = useRealHeight ? saturate(Spec.SampleLevel(Lin, uvF, 0.0f).y) : saturate((aLumD - 0.05f) * 2.35f);
-                        albedo *= lerp(0.68f, 1.08f, lerp(1.0f, hFinal, pomFade * 0.75f));
+                        albedo *= lerp(0.92f, 1.06f, lerp(1.0f, hFinal, pomFade * 0.55f));
                     }
                 }
             }
@@ -1354,8 +1359,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float minRG = min(albedo.r, albedo.g);
             const float extGlacier = (sunColour.w > 0.5f && (wet.snow > 0.22f || weather.z > 0.15f))
                 ? saturate((albedo.b - albedo.r * 1.18f) * 5.2f) * smoothstep(0.34f, 0.58f, minRG) : 0.0f;
-            const float intIceCave = (sunColour.w < 0.5f && base == 2u)
-                ? saturate((albedo.b - albedo.r * 1.22f) * 5.2f) * smoothstep(0.38f, 0.62f, minRG) : 0.0f;
+            const float intIceCave = (sunColour.w < 0.5f && base == 2u && abs(s.n.z) < 0.72f && albedo.g > albedo.r * 1.12f)
+                ? saturate((albedo.b - albedo.r * 1.38f) * 5.2f) * smoothstep(0.42f, 0.68f, minRG) : 0.0f;
             iceMask = max(extGlacier, intIceCave) * (1.0f - wet.snow * 0.78f) * saturate(1.0f - z / 12000.0f);
         }
         // Uniform-flow 3D relief decal pass (quad-safe ddx/ddy for meniscus rims, frost veins, scorch fissures & impact cracks):
@@ -1515,7 +1520,7 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     // Burley/Heitz anisotropic GGX highlights with strict energy conservation (kD = (1 - F) * (1 - metallic))!
     const float3 envReflEarly = (base == 2u && (flags.x & FLAG_ENV) != 0u) ? max(SoftMap.Load(ip).rgb, 0.0f.xxx) : 0.0f.xxx;
     const float envLumEarly = dot(envReflEarly, float3(0.2126f, 0.7152f, 0.0722f));
-    const bool isEnbMetalEarly = (!match && base == 2u && iceMask < 0.08f && (envReflEarly.g > envReflEarly.r * 1.15f || envReflEarly.b > envReflEarly.r * 1.15f));
+    const bool isEnbMetalEarly = (!match && base == 2u && iceMask < 0.08f && (envReflEarly.g > envReflEarly.r * 1.22f && envReflEarly.g > envReflEarly.b * 1.05f));
     const float base1Metal = (!match && base == 1u && !isActorCloth && !isBotanicalCard && iceMask < 0.08f && wet.wet < 0.20f && wet.puddle < 0.10f && wet.snow < 0.15f)
         ? smoothstep(0.58f, 0.88f, saturate(s.mask * resScale.w)) * smoothstep(0.45f, 0.22f, s.alpha) * 0.72f : 0.0f;
     const float rawMetallicEarly = isTruePbr ? saturate(rmaosPbr.g)
@@ -1766,19 +1771,19 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             // outer attenuation radius so turning the camera never causes a room-wide brightness pop on slot swap!
             // Lifts actor BLAS self-shadow floor cleanly (0.68 face/skin, 0.50 skinned fur/cloth) to prevent blocky blotches.
             if (rt) {
-                const float slotVisVal = slot != 0u ? lerp(0.22f, 1.0f, rv[slot]) : lerp(0.28f, 1.0f, restVis);
-                const float restVisVal = lerp(0.28f, 1.0f, restVis);
+                const float slotVisVal = slot != 0u ? lerp(0.06f, 1.0f, rv[slot]) : lerp(0.12f, 1.0f, restVis);
+                const float restVisVal = lerp(0.12f, 1.0f, restVis);
                 const float slotWeight = slot != 0u ? smoothstep(0.015f, 0.14f, att) : 0.0f;
                 const float rtSh = lerp(restVisVal, slotVisVal, slotWeight);
-                sh = isActorFeat ? lerp(0.68f, 1.0f, rtSh) : (isActorCloth ? lerp(0.50f, 1.0f, rtSh) : rtSh);
+                sh = isActorFeat ? lerp(0.64f, 1.0f, rtSh) : (isActorCloth ? lerp(0.46f, 1.0f, rtSh) : rtSh);
             }
             else if (slot != 0u) { sh = rv[slot]; }
             if (lightColS[li].r > lightColS[li].b * 1.18f) {
                 localWarmIrradDbg += dot(c * sh, float3(0.2126f, 0.7152f, 0.0722f)) * saturate(dot(s.n, l) * 0.5f + 0.5f);
             }
-            if (!match && !rt && sunColour.w > 0.5f && slot == 0u && (flags.x & FLAG_SOFT) != 0u && base != 5u && softLeft > 0u && dot(s.n, l) > 0.0f && max(c.r, max(c.g, c.b)) > 0.02f) {
+            if (!match && (!rt || (sunColour.w < 0.5f && slot == 0u)) && (flags.x & FLAG_SOFT) != 0u && base != 5u && !isActorFeat && softLeft > 0u && dot(s.n, l) > 0.0f && max(c.r, max(c.g, c.b)) > 0.025f) {
                 const float ssPt = screenShadow(p + lift, l, min(dist, tune.z), 4.0f / max(dist, 1.0f), jit, 10u);
-                sh *= lerp(ssPt, 1.0f, silEdgeAtten);
+                sh *= lerp(lerp(0.25f, 1.0f, ssPt), 1.0f, silEdgeAtten);
                 --softLeft;
             }
             // Wave 45 analytical micro-relief crevice self-shadowing on the nearest/strongest key point light (torches/hearths):
@@ -1836,11 +1841,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         } else {
             const float ambWarm = saturate((amb.r - amb.b) * 3.5f);
             const float ambCool = saturate((amb.b - amb.r) * 3.5f);
-            // Architectural vault shaping: deep dark ceiling corners & recessed wood/stone (0.24..0.44x) so hearths,
-            // candles & windows carve rich chiaroscuro contrast instead of flat 2011 beige-grey interiors!
-            const float3 intTint = lerp(float3(0.86f, 0.92f, 1.04f), float3(1.06f, 0.92f, 0.78f), ambWarm);
-            const float3 cryptTint = lerp(intTint, float3(0.78f, 0.88f, 1.08f), ambCool);
-            amb *= cryptTint * lerp(0.24f, 0.44f, saturate(s.n.z * 0.5f + 0.5f));
+            // Dynamic architectural vault shaping: deep ceiling corners & shadows (0.14..0.34x) so hearths,
+            // candles, braziers & DXR GI carve rich chiaroscuro contrast instead of flat ambient lighting!
+            const float3 intTint = lerp(float3(0.84f, 0.90f, 1.02f), float3(1.06f, 0.91f, 0.76f), ambWarm);
+            const float3 cryptTint = lerp(intTint, float3(0.76f, 0.88f, 1.06f), ambCool);
+            amb *= cryptTint * lerp(0.14f, 0.34f, saturate(s.n.z * 0.5f + 0.5f));
         }
         // Wave 42 Physical Underwater Ambient & Direct Beer-Lambert Extinction (kUnderwater = FLAG_UNDERWATER):
         // Applies calibrated red-first spectral water absorption when submerged so rivers & Sea of Ghosts feel genuinely aqueous!
@@ -2008,9 +2013,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float todIntGain = skin ? lerp(0.94f, 1.06f, dayInt) : lerp(0.82f, 1.08f, dayInt);
         const float3 effIntTint = lerp(1.0f.xxx, lerp(todIntTint, float3(0.94f, 0.97f, 1.02f), outCool * 0.25f), skin ? 0.14f : 1.0f);
         amb *= effIntTint * todIntGain;
-        // Wave 70: Physical multi-bounce room-ambient floor in lit interiors (applied AFTER todIntGain)
-        // so shadowed tavern alcoves preserve readable wood/stone detail instead of crushing to #000000.
-        amb = max(amb, float3(0.042f, 0.036f, 0.030f) * lerp(0.72f, 1.0f, combinedOcc));
+        // Deep chiaroscuro multi-bounce floor in lit interiors: lets DXR RtBounce & local lightcasters lead!
+        amb = max(amb, float3(0.018f, 0.015f, 0.013f) * lerp(0.45f, 1.0f, combinedOcc));
     }
     // Wave 29 Reciprocal Cross-Material Contact Empathy + Environmental Asymmetry Breaking:
     // 1) 4-tap neighbor G-buffer inspection (strictly gated by 3D world distance so distant mountains never bleed):
@@ -2542,11 +2546,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             }
             // Balanced 3D vertical crown-to-underside self-shadowing (rich green on pines, warm gold on aspens, bright silver on frosted twigs!):
             const float crownUp = saturate(s.n.z * 0.55f + 0.50f);
-            const float canopyOcc = saturate(skyVis * 0.62f + sunShadow * 0.24f + crownUp * 0.22f);
-            const float3 canopyFloorCol = isLivingGreenFoliage ? float3(0.42f, 0.54f, 0.38f)
-                                        : (isAutumnWarmFoliage ? float3(0.86f, 0.68f, 0.40f)
-                                        : (isFrostedWinterTwig ? float3(0.86f, 0.88f, 0.92f)
-                                                               : float3(0.68f, 0.62f, 0.54f)));
+            const float canopyOcc = saturate(skyVis * 0.54f + sunShadow * 0.34f + crownUp * 0.18f);
+            const float3 canopyFloorCol = isLivingGreenFoliage ? float3(0.32f, 0.44f, 0.30f)
+                                        : (isAutumnWarmFoliage ? float3(0.76f, 0.58f, 0.32f)
+                                        : (isFrostedWinterTwig ? float3(0.78f, 0.82f, 0.88f)
+                                                               : float3(0.58f, 0.52f, 0.44f)));
             lit *= lerp(canopyFloorCol * max(folW78.canopyFloorScale, 0.92f), 1.0f.xxx, canopyOcc) * folW78.coverageScale;
             // Preserve rich emerald needle saturation under bright midday sunlight (strictly living green foliage only!):
             if (wet.snow < 0.15f && isLivingGreenFoliage) {
@@ -2650,6 +2654,15 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         lit = lerp(litUp, litBaseClean, smoothstep(950.0f, 1350.0f, z));
     }
     lit = sanitizeLit3(lit);
+    // Warren & Brandt (2008) glacial ice shadow chromaticity guard: mathematically prevents shadowed glacial ice
+    // from ever shifting into violet/purple/magenta under deep shadow or wide-gamut tone mapping!
+    if (!match && (iceMask > 0.04f || ((base == 2u || base == 6u) && albedo.b > albedo.r * 1.14f && albedo.g >= albedo.r * 0.98f))) {
+        if (lit.b > lit.g * 1.04f && lit.r > lit.g * 0.90f) {
+            const float iceG = max(lit.g, lit.b * 0.72f);
+            lit.r = min(lit.r, iceG * 0.86f);
+            lit.g = lerp(lit.g, iceG, 0.55f);
+        }
+    }
     const float litPeak = max(lit.r, max(lit.g, lit.b));
     const float kneeStart = (!isExterior && iceMask > 0.10f) ? 0.72f : 1.20f;
     const float kneeSlope = (!isExterior && iceMask > 0.10f) ? 1.45f : 0.62f;

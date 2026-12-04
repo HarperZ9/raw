@@ -59,6 +59,7 @@ struct FluidFireParams {
     bool     debugOverlayMode  = false;              // DebugView 36: visualize fire bounds, emitters & indoor transmittance compliance
     bool     bypassDebugView   = false;              // non-fire DebugView 1..35 active: compositor skips writes to ColorOut
     float    scatterExtinction = 1.65f;              // Beer-Lambert soot extinction for Radiance Cascade
+    float    rainIntensity     = 0.0f;               // Live outdoor rainfall [0..1] for rain steam & massive-storm extinction
     uint32_t jacobiIterations  = 8u;                 // pressure relaxation iterations (even count recommended; min 2, max 32)
     uint32_t emitterCount      = 0u;                 // active emitters (0..16)
     uint32_t obstacleCount     = 0u;                 // active AABB obstacles (0..8)

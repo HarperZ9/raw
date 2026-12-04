@@ -34,8 +34,8 @@ float16_t3 softThreshold(float16_t3 c) {
     const float16_t br = max(c.r, max(c.g, c.b));
     // Wave 52 C2 smoothstep soft-knee + energy-conserved shoulder roll-off:
     // Strictly above diffuse surfaces, snow, clouds & plaster (<=1.95); torches, campfires, aurora & glints bloom cleanly!
-    const float16_t thresh = float16_t(2.25h);
-    const float16_t knee   = float16_t(0.32h);
+    const float16_t thresh = float16_t(2.85h);
+    const float16_t knee   = float16_t(0.35h);
     const float16_t kneeT  = smoothstep(thresh - knee, thresh + knee, br);
     const float16_t excess = max(br - thresh, float16_t(0.0h));
     const float16_t softVal = kneeT * (excess + knee * float16_t(0.45h) * kneeT);
@@ -185,9 +185,9 @@ float4 composite(float4 at : SV_Position) : SV_Target0 {
         bl = lerp(blCenter, blDisp, extremeGate * 0.65f);
     }
 
-    // Disciplined linear HDR bloom merge (0.055): genuine emissives glow cinematically without washing out midtones!
+    // Disciplined linear HDR bloom merge (0.028): genuine emissives glow cleanly without over-blooming skies or snow!
     const float scenePeak = max(sceneRgb.r, max(sceneRgb.g, sceneRgb.b));
-    const float3 outRgb = sceneRgb + bl * (0.055f / (1.0f + scenePeak * 0.78f));
+    const float3 outRgb = sceneRgb + bl * (0.028f / (1.0f + scenePeak * 0.92f));
     const float3 safeOut = (any(isnan(outRgb)) || any(isinf(outRgb))) ? sceneRgb : max(outRgb, 0.0f.xxx);
     return float4(safeOut, sceneRaw.a);
 }

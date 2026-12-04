@@ -235,6 +235,26 @@ void evalWorldAtmosphere(out float3 outSun, out float3 outSkyZ, out float3 outSk
     outAmbDown = lerp(outSkyH * float3(0.30f, 0.28f, 0.25f), outSkyH * float3(0.45f, 0.48f, 0.52f), weather.z) * ambGain;
 }
 
+// Single-source-of-truth horizon fog & aerial perspective color locked across FroxelPass, LightFog, DistantLod & Clouds:
+// Eliminates pale-blue mountain fog walls clashing against dark overcast/snow/night cloud decks!
+float3 evalUnifiedHorizonFogColor(float3 viewDir, float3 hSkySample) {
+    float3 uSun, uSkyZ, uSkyH, uAmbUp, uAmbDn;
+    evalWorldAtmosphere(uSun, uSkyZ, uSkyH, uAmbUp, uAmbDn);
+    const float elev = astroSunElev();
+    const float nightW = smoothstep(0.03f, -0.07f, elev);
+    const float cover = saturate(clouds.x);
+    const float overcastW = saturate((cover - 0.42f) * 1.85f + weather.w * 0.58f + weather.z * 0.62f);
+    const float upW = saturate(max(viewDir.z, 0.0f) * 2.1f);
+    const float3 lockedSky = lerp(uSkyH, uSkyZ, upW);
+    const float hLum = max(dot(hSkySample, float3(0.2126f, 0.7152f, 0.0722f)), 0.03f);
+    const float lLum = max(dot(lockedSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.03f);
+    const float3 hNeutral = lerp(hSkySample, hLum.xxx * float3(0.92f, 0.96f, 1.01f), overcastW * 0.86f);
+    const float3 dayFog = lerp(hNeutral * clamp(lLum / hLum, 0.45f, 1.18f), lockedSky, lerp(0.38f, 0.76f, overcastW));
+    const float3 ambSky = max(float3(ambient[0].z + ambient[0].w, ambient[1].z + ambient[1].w, ambient[2].z + ambient[2].w), 0.025f.xxx);
+    const float3 nightFog = lerp(uSkyH, lerp(uSkyH, ambSky * float3(0.56f, 0.62f, 0.72f), 0.45f), overcastW * 0.70f);
+    return max(lerp(dayFog, nightFog, nightW), 0.0f.xxx);
+}
+
 #ifndef ATLAS_SLOT
 #define ATLAS_SLOT t5
 #endif

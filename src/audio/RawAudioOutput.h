@@ -33,6 +33,11 @@ struct AudioSceneState {
     float               underwater01     = 0.0f;   // Submersion blend [0..1]
     float               masterGain       = 0.35f;  // Strictly clamped to [0.0 .. 0.5]
     bool                muted            = false;
+    // v7.7.0 expanded ambient soundscape drivers (default-safe for legacy tests):
+    float               wildlife01       = 0.0f;   // Biome wildlife / cavern drips intensity [0..1]
+    float               timeOfDay01      = 0.5f;   // Normalized 24h game clock [0..1]
+    float               actionMotion01   = 0.0f;   // Player sprint / movement rush [0..1]
+    float               combatTension01  = 0.0f;   // Combat / alert sub-harmonic bed [0..1]
 };
 
 struct WasapiDeviceInfo {

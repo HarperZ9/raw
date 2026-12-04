@@ -99,13 +99,13 @@ uint rawRebirthClassifyPixel14(uint base, float3 alb, float3 N, bool isInt, bool
     const float lum = dot(alb, float3(0.2126f, 0.7152f, 0.0722f));
     const float maxC = max(alb.r, max(alb.g, alb.b)), minC = min(alb.r, min(alb.g, alb.b));
     const float sat = (maxC - minC) / max(maxC, 1.0e-3f);
-    // Steep translucent glacier wall ONLY (never flat floor frost N.z > 0.55, never base==1 urn/pillar crevices!):
-    if (abs(N.z) <= 0.55f && ((base == 6u && alb.b > alb.r * 1.10f && lum > 0.24f) ||
-        (isInt && base == 2u && alb.b > 0.34f && alb.g > 0.28f && alb.b > alb.r * 1.28f))) {
+    // Steep translucent glacier wall ONLY (never flat floor frost, never interior metal/chandeliers/rugs!):
+    if (abs(N.z) <= 0.55f && ((base == 6u && alb.b > alb.r * 1.15f && alb.g > alb.r * 1.05f && lum > 0.28f) ||
+        (isInt && base == 2u && alb.b > 0.42f && alb.g > 0.36f && alb.b > alb.r * 1.38f && alb.g > alb.r * 1.12f))) {
         return kRawClass14_GlacierIce;
     }
-    // Upward frost/snow patches (both exterior snow & dungeon floor frost base==6) use soft grid-free Snowpack!
-    if (N.z > 0.50f && lum > 0.34f && alb.b >= alb.r * 0.96f && (base == 6u || !isInt)) {
+    // Upward frost/snow patches (exterior snow only, NEVER interior carpets/rugs/stone floors!):
+    if (!isInt && N.z > 0.50f && lum > 0.34f && alb.b >= alb.r * 0.96f) {
         return kRawClass14_Snowpack;
     }
     if (base == 2u) { return kRawClass14_ForgedMetalArmor; }
@@ -182,32 +182,31 @@ float3 rawRebirthApplyTotalMaterialOverhaul(
     const bool isIce    = (classId == kRawClass14_GlacierIce);
     const bool isFol    = (classId == kRawClass14_TreeFoliageCanopy || classId == kRawClass14_GrassGroundcover);
 
-    // Single variance-preserving hex noise lookup for macro anti-tiling (saves 50% vs dual hex calls!)
+    // Smooth continuous distance fades strictly reaching 0 BEFORE LOD tier boundaries (zero camera-moving cutoff bands!):
     const float macroHex = rawRebirthHexStochasticNoise(pDom * 0.24f + float2(3.1f, 7.4f));
-    const float macroFade = 1.0f - smoothstep(isInt ? 24.0f : 14.0f, isInt ? 48.0f : 28.0f, distM);
-    const float macroAmp = isFol ? 0.08f : ((isTimber || isIce) ? 0.04f : ((classId == kRawClass14_Snowpack) ? 0.10f : 0.22f));
+    const float macroFade = 1.0f - smoothstep(isInt ? 16.0f : 11.0f, isInt ? 32.0f : 22.0f, distM);
+    const float macroAmp = isFol ? 0.08f : ((isTimber || isIce) ? 0.04f : ((classId == kRawClass14_Snowpack) ? 0.10f : 0.20f));
     const float3 mineralTint = (isTimber || classId == kRawClass14_Snowpack)
         ? float3(1.0f, 1.0f, 1.0f)
-        : lerp(float3(0.95f, 0.97f, 1.00f), float3(1.05f, 1.02f, 0.96f), macroHex);
-    float3 res = col * lerp(1.0f.xxx, mineralTint * (1.0f + (macroHex - 0.5f) * 0.22f), macroFade * macroAmp);
+        : lerp(float3(0.96f, 0.97f, 1.00f), float3(1.04f, 1.02f, 0.97f), macroHex);
+    float3 res = col * lerp(1.0f.xxx, mineralTint * (1.0f + (macroHex - 0.5f) * 0.18f), macroFade * macroAmp);
 
     if (isFol || lodTier <= 1u) { return res; }
 
-    const float detailFade = (1.0f - smoothstep(isInt ? 10.0f : 7.5f, isInt ? 22.0f : 14.0f, distM)) * interiorMask;
+    const float detailFade = (1.0f - smoothstep(isInt ? 9.5f : 6.2f, isInt ? 17.5f : 11.2f, distM)) * interiorMask;
     if (detailFade <= 1.0e-3f) { return res; }
 
-    // Tier 3 (<7.5m): exact world finite-difference bevel; Tier 2 (7.5..12m): fast 1-tap screen-derivative bevel (3x fewer evaluations!)
+    // Continuous world finite-difference bevel blended cleanly across Tier 3 -> Tier 2 (zero hard step at 7.5m/9.7m!)
     const float h0 = rawRebirthEvalClassHeight(classId, worldM, N, pDom);
-    float dHx = 0.0f, dHy = 0.0f;
+    float dHx = clamp(-ddx(h0) * 3.2f, -0.60f, 0.60f);
+    float dHy = clamp(-ddy(h0) * 3.2f, -0.60f, 0.60f);
     if (lodTier >= 3u) {
         const float eps = 0.032f;
         const float hx = rawRebirthEvalClassHeight(classId, worldM + float3(eps, 0.0f, 0.0f), N, pDom + float2(eps, 0.0f));
         const float hy = rawRebirthEvalClassHeight(classId, worldM + float3(0.0f, eps, 0.0f), N, pDom + float2(0.0f, eps));
-        dHx = clamp((h0 - hx) * 5.2f, -0.85f, 0.85f);
-        dHy = clamp((h0 - hy) * 5.2f, -0.85f, 0.85f);
-    } else {
-        dHx = clamp(-ddx(h0) * 3.5f, -0.65f, 0.65f);
-        dHy = clamp(-ddy(h0) * 3.5f, -0.65f, 0.65f);
+        const float fdW = 1.0f - smoothstep(isInt ? 6.8f : 5.2f, isInt ? 9.4f : 7.3f, distM);
+        dHx = lerp(dHx, clamp((h0 - hx) * 4.8f, -0.80f, 0.80f), fdW);
+        dHy = lerp(dHy, clamp((h0 - hy) * 4.8f, -0.80f, 0.80f), fdW);
     }
     const float3 gradW = (abs(N.z) > 0.65f) ? float3(dHx, dHy, 0.0f)
                        : ((abs(N.x) > abs(N.y)) ? float3(0.0f, dHx, dHy) : float3(dHx, 0.0f, dHy));

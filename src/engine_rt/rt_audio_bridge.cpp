@@ -78,6 +78,15 @@ raw::audio::AudioSceneState BuildAudioSceneStateFromRuntime(const AudioBridgeInp
     s.waterIntensity01 = ClampF(std::max(s.rain01 * 0.65f, in.inWater ? 0.85f : 0.0f), 0.0f, 1.0f);
     s.masterGain       = ClampF(in.liveAudioGain, 0.0f, raw::audio::RawAudioOutput::kMaxMasterGain);
     s.muted            = in.menuPaused || !in.liveAudioEnabled;
+    // Biome/worldspace wildlife & cavern drips + player movement rush + combat bed:
+    s.timeOfDay01      = ClampF(in.timeOfDay01, 0.0f, 1.0f);
+    const bool isCave  = (s.environment == raw::audio::AcousticEnvironment::NordicStoneCrypt ||
+                          s.environment == raw::audio::AcousticEnvironment::GlacierIceCavern);
+    s.wildlife01       = in.inWater ? 0.0f
+                       : (in.inInterior ? (isCave ? 0.68f : 0.12f)
+                                        : ClampF(0.75f * (1.0f - s.rain01 * 0.55f), 0.18f, 0.85f));
+    s.actionMotion01   = ClampF((in.playerSpeedUps - 140.0f) / 360.0f, 0.0f, 1.0f);
+    s.combatTension01  = ClampF(in.combatTension01, 0.0f, 1.0f);
     return s;
 }
 
@@ -184,6 +193,23 @@ void AudioBridgeOnPresent() {
     if (RAW_EngineView(&ev) > 0u) {
         in.inInterior = (ev.interior != 0u);
         in.menuPaused = (ev.menuPaused != 0u);
+        if (std::isfinite(ev.gameHour) && ev.gameHour >= 0.0f && ev.gameHour <= 24.0f) {
+            in.timeOfDay01 = ev.gameHour / 24.0f;
+        }
+        static float s_prevPos[3] = {0.0f, 0.0f, 0.0f};
+        static bool  s_hasPrevPos = false;
+        if (s_hasPrevPos && !in.menuPaused) {
+            const float dx = ev.playerPos[0] - s_prevPos[0];
+            const float dy = ev.playerPos[1] - s_prevPos[1];
+            const float stepU = std::sqrt(dx * dx + dy * dy);
+            if (stepU < 250.0f) {
+                in.playerSpeedUps = stepU * 60.0f;
+            }
+        }
+        s_prevPos[0] = ev.playerPos[0];
+        s_prevPos[1] = ev.playerPos[1];
+        s_prevPos[2] = ev.playerPos[2];
+        s_hasPrevPos = true;
         // Player head (~95u above feet) below valid cell waterHeight OR Underwater acoustic class
         const bool waterValid = std::isfinite(ev.waterHeight) && (ev.waterHeight > -1.0e6f) && (ev.waterHeight < 1.0e6f);
         const bool headSubmerged = waterValid && ((ev.playerPos[2] + 95.0f) < ev.waterHeight);

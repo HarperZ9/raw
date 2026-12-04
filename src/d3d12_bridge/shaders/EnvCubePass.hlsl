@@ -192,17 +192,24 @@ float3 evalEnvDir(float3 rd, bool roughBand) {
         col = lerp(floorCol, ceilCol, smoothstep(-0.22f, 0.38f, rd.z));
     }
 
-    // Feature 1: Live Screen-Space Scene Radiance Projection into the 256x256 Dynamic Cubemap:
-    // Reflects real nearby buildings, trees, firepits, and tavern walls onto metallic armor, wet floors, and eyes.
+    // Feature 1: Filtered Screen-Space Scene Radiance Projection into the 256x256 Dynamic Cubemap:
+    // Uses a 5-tap blurred fetch and restrained mix so curved armor, chandeliers & braziers reflect smooth room
+    // radiance without harsh dark-blue or black splotchy patches!
     const float4 scEnv = screenOf(eyeAt() + rd * 2400.0f);
     if (scEnv.w > 10.0f) {
         const float2 eUv = scEnv.xy * dims.zw;
-        if (all(eUv > 0.03f) && all(eUv < 0.97f)) {
-            const float eEdge = smoothstep(0.03f, 0.24f, min(min(eUv.x, 1.0f - eUv.x), min(eUv.y, 1.0f - eUv.y)));
+        if (all(eUv > 0.04f) && all(eUv < 0.96f)) {
+            const float eEdge = smoothstep(0.04f, 0.28f, min(min(eUv.x, 1.0f - eUv.x), min(eUv.y, 1.0f - eUv.y)));
             const float eDepth = Depth.SampleLevel(Lin, eUv, 0.0f);
             if (eDepth < 0.9995f) {
-                const float3 scCol = sanitizeEnv3(GameLit.SampleLevel(Lin, eUv, 0.0f).rgb);
-                col = lerp(col, scCol, eEdge * (roughBand ? 0.38f : 0.62f));
+                const float2 eOff = dims.zw * (roughBand ? 10.0f : 4.0f);
+                const float3 s0 = min(sanitizeEnv3(GameLit.SampleLevel(Lin, eUv, 0.0f).rgb), 2.2f.xxx);
+                const float3 s1 = min(sanitizeEnv3(GameLit.SampleLevel(Lin, saturate(eUv + float2(eOff.x, 0.0f)), 0.0f).rgb), 2.2f.xxx);
+                const float3 s2 = min(sanitizeEnv3(GameLit.SampleLevel(Lin, saturate(eUv - float2(eOff.x, 0.0f)), 0.0f).rgb), 2.2f.xxx);
+                const float3 s3 = min(sanitizeEnv3(GameLit.SampleLevel(Lin, saturate(eUv + float2(0.0f, eOff.y)), 0.0f).rgb), 2.2f.xxx);
+                const float3 s4 = min(sanitizeEnv3(GameLit.SampleLevel(Lin, saturate(eUv - float2(0.0f, eOff.y)), 0.0f).rgb), 2.2f.xxx);
+                const float3 scCol = (s0 * 2.0f + s1 + s2 + s3 + s4) * (1.0f / 6.0f);
+                col = lerp(col, scCol, eEdge * (roughBand ? 0.22f : 0.34f));
             }
         }
     }
@@ -220,20 +227,6 @@ float3 evalEnvDir(float3 rd, bool roughBand) {
         const float att = pow(saturate(1.0f - dist / rad), 1.55f);
         const float cosL = saturate(dot(rd, toL / dist));
         col += sanitizeEnv3(lightColS[li].rgb) * (pow(cosL, lExp) * att * lGain);
-    }
-
-    // Project real live scene geometry (pine trees, mountains, stone arches, tavern beams, hearths)
-    // onto the dynamic environment cubemap wherever the ray falls inside the camera frustum.
-    const float4 sc = screenOf(rd * 4000.0f);
-    if (sc.w > 1.0f && all(sc.xy >= 2.0f.xx) && all(sc.xy <= dims.xy - 3.0f)) {
-        const float2 suv = sc.xy * dims.zw;
-        const float sd = Depth.SampleLevel(Lin, suv, 0.0f);
-        if (sd < 0.9999f) {
-            const float2 edge = min(suv, 1.0f - suv);
-            const float edgeW = smoothstep(0.0f, 0.08f, min(edge.x, edge.y));
-            const float3 sceneCol = min(sanitizeEnv3(GameLit.SampleLevel(Lin, suv, 0.0f).rgb), 3.0f.xxx);
-            col = lerp(col, sceneCol, edgeW * (roughBand ? 0.62f : 0.85f));
-        }
     }
     return sanitizeEnv3(col);
 }

@@ -5,7 +5,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STR
 
 project(
     RAW
-    VERSION 7.4.0
+    VERSION 7.5.0
     DESCRIPTION "Rendering Advancement Workshop"
     LANGUAGES CXX
 )
@@ -620,7 +620,7 @@ target_link_libraries(raw_dx12_translate PUBLIC dxguid)
 # The translate mode (docs/TX_IN_GAME.md): the game on raw::tx instead of the system runtime.
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/TxMode.cpp src/d3d11_proxy/TxHarness.cpp)
 # Hot reload (docs/HOT_RELOAD.md): shaders and parameters while the game runs.
-target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/HotReload.cpp src/d3d11_proxy/Overlay.cpp src/d3d11_proxy/RawApi.cpp
+target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/HotReload.cpp src/d3d11_proxy/Overlay.cpp src/d3d11_proxy/OverlayRows.cpp src/d3d11_proxy/OverlayRowEdit.cpp src/d3d11_proxy/RawApi.cpp
                src/ui/RawInputEngine.cpp src/ui/RawStudioUi.cpp src/engine_rt/RawScriptVm.cpp)
 # Ray tracing on the game's geometry (docs/RAYTRACING.md), on raw::tx's device.
 target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/SceneGeometry.cpp src/d3d11_proxy/SceneGeometryBound.cpp src/d3d11_proxy/SceneSkin.cpp src/d3d11_proxy/SceneSkinPrepass.cpp)
@@ -1402,6 +1402,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/engine_rt/rt_economy_ledger.cpp
         src/engine_rt/rt_movement_combat.cpp
         src/engine_rt/rt_live_config.cpp
+        src/engine_rt/rt_gui_bridge.cpp
         src/engine_rt/rt_audio_bridge.cpp
         src/engine_rt/rt_encounter_balance.cpp
         src/engine_rt/rt_magic_physics.cpp
@@ -1499,6 +1500,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/engine_rt/rt_economy_ledger.cpp
         src/engine_rt/rt_movement_combat.cpp
         src/engine_rt/rt_live_config.cpp
+        src/engine_rt/rt_gui_bridge.cpp
         src/engine_rt/rt_audio_bridge.cpp
         src/engine_rt/rt_encounter_balance.cpp
         src/engine_rt/rt_magic_physics.cpp
@@ -1623,6 +1625,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         tests/test_console_diag.cpp
         tests/test_archery_mount_gmst.cpp
         tests/test_profile_presets.cpp
+        tests/test_gui_bridge.cpp
         tests/test_shouts_survival_gmst.cpp
         tests/test_shader_hotreload.cpp
         tests/test_crime_mount_gmst.cpp

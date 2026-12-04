@@ -2,7 +2,9 @@
 #pragma once
 #include "tx_objects.h"
 #include "tx_subdiv.h"
+#include <d3d10.h>
 #include <deque>
+#include <mutex>
 #include <shared_mutex>
 #include <string>
 
@@ -134,6 +136,21 @@ public:
         STDMETHODIMP EnqueueSetEvent(HANDLE e) override;
     };
     DxgiPart dxgi;
+
+    class MultithreadPart final : public ID3D10Multithread {
+    public:
+        Device* dev = nullptr;
+        std::atomic<BOOL> protected_{FALSE};
+        std::recursive_mutex lock_;
+        STDMETHODIMP QueryInterface(REFIID r, void** o) override;
+        STDMETHODIMP_(ULONG) AddRef() override;
+        STDMETHODIMP_(ULONG) Release() override;
+        STDMETHODIMP_(void) Enter() override;
+        STDMETHODIMP_(void) Leave() override;
+        STDMETHODIMP_(BOOL) SetMultithreadProtected(BOOL bMTProtect) override;
+        STDMETHODIMP_(BOOL) GetMultithreadProtected() override;
+    };
+    MultithreadPart multithread;
 
     // ---- D3D12 objects ----
     ComPtr<ID3D12Device> d3d;

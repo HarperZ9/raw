@@ -32,6 +32,9 @@ struct InputNavFrame {
     bool load         = false;   // Ctrl+L / L or Gamepad X
     bool exportRecipe = false;   // P or Gamepad Back/View
     bool toggleTheme  = false;   // T or Gamepad RS click
+    bool cyclePreset  = false;   // F6 or Q (when menu open)
+    bool reloadShaders= false;   // R (when menu open)
+    int  directPreset = -1;      // 0..4 via F5..F9 when menu open
     bool fineMod      = false;   // Shift or Gamepad LT held
     bool coarseMod    = false;   // Ctrl or Gamepad RT held
 
@@ -114,7 +117,7 @@ private:
 
     RepeatKey m_kToggle, m_kBack, m_kConfirm, m_kNextTab, m_kPrevTab;
     RepeatKey m_kUp, m_kDown, m_kLeft, m_kRight;
-    RepeatKey m_kSave, m_kLoad, m_kExport, m_kTheme;
+    RepeatKey m_kSave, m_kLoad, m_kExport, m_kTheme, m_kPreset, m_kReload;
     RepeatKey m_kBlock, m_kDodge, m_kHeavy;
 };
 

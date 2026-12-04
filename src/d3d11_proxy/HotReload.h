@@ -8,6 +8,7 @@ namespace SB::Proxy
 void HotReload_LoadConfig(const std::string& ini);
 void HotReload_OnPresent();
 void HotReload_SyncIniTime();   // before the game's Present, on the render thread
+void HotReload_ForceReloadAll();
 
 // Live in-memory HLSL/GLSL shader edit without disk writes or file-watcher polling:
 // Compiles `source` asynchronously on a worker thread and swaps the target pass PSO on the next Present.

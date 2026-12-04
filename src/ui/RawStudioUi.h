@@ -104,13 +104,15 @@ struct StudioHitResult {
     float wheelSat = 1.0f;
     bool  toggleThemeClicked = false;
     bool  toggleMotionClicked = false;
+    bool  cyclePresetClicked = false;
+    bool  reloadClicked = false;
     bool  saveClicked = false;
     bool  exportClicked = false;
 };
 
 class RawStudioUi {
 public:
-    static constexpr int kDomainCount = 10;
+    static constexpr int kDomainCount = 11;
     static const char* DomainName(int idx);
     static const char* DomainCode(int idx);
 

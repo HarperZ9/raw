@@ -302,6 +302,19 @@ void HotReload_SyncIniTime()
     if (!ec) s.iniTime = it;
 }
 
+void HotReload_ForceReloadAll()
+{
+    State& s = S();
+    if (!s.ini.empty()) {
+        hook::LoadLightingConfig(s.ini);
+        hook::LightingApplyTuning();
+        ++s.paramReloads;
+    }
+    if (!s.dir.empty() && !s.job.valid()) {
+        Start(s, {}, true);
+    }
+}
+
 bool HotReload_SubmitLiveShader(const std::string& passName, const std::string& source, bool isGlsl)
 {
     State& s = S();

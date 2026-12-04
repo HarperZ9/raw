@@ -337,6 +337,7 @@ bool LightingAtOpaque(ID3D11DeviceContext* real, ID3D11Resource* sceneHdr)
     if (TxMode_Get() == 1) {
         if (auto* pi = PG_GetProxyInterface(); pi && pi->device) {
             const auto& sim = raw::ui::GetWorldSimTuning();
+            raw::tx::SetSubdivEnabled(pi->device, sim.geomSubdivLevel > 0);
             if (sim.geomSubdivLevel > 0) {
                 const float curv = sim.geomCurvature;
                 const float disp = sim.geomDisplaceScale * 0.08f;

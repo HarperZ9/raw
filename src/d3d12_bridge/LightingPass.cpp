@@ -176,7 +176,7 @@ public:
         for (int k = 0; k < 2; ++k) m_reflHist[k] = m_dev->createTexture({host.width, host.height, TextureFormat::RGBA16Float, RT, "rt refl history"}, m_err);
         if (!m_reflHist[0].valid() || !m_reflHist[1].valid()) return Fail("rt refl history textures");
         for (int k = 0; k < 4; ++k) m_rawlssHist[k] = m_dev->createTexture({host.width, host.height, TextureFormat::RGBA16Float, RT, "rilss8 history"}, m_err);
-        if (!m_rawlssHist[0].valid() || !m_rawlssHist[1].valid() || !m_rawlssHist[4].valid() || !m_rawlssHist[3].valid()) return Fail("rilss8 history textures");
+        if (!m_rawlssHist[0].valid() || !m_rawlssHist[1].valid() || !m_rawlssHist[2].valid() || !m_rawlssHist[3].valid()) return Fail("rilss8 history textures");
         for (int k = 0; k < 2; ++k) m_dofFocus[k] = m_dev->createTexture({1, 1, TextureFormat::RGBA16Float, RT, "dof focus motor"}, m_err);
         m_dofCoc = m_dev->createTexture({vw, vh, TextureFormat::RGBA16Float, RT, "dof coc"}, m_err);
         m_dofBokeh = m_dev->createTexture({vw, vh, TextureFormat::RGBA16Float, RT, "dof bokeh"}, m_err);

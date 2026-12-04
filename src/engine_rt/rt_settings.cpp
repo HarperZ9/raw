@@ -56,6 +56,29 @@ bool SetSetting(const Image& img, const std::vector<RefTarget>& refs, const std:
     return true;
 }
 
+bool GetSettingFloat(const Image& img, const std::vector<RefTarget>& refs, const std::string& name, float& outVal) {
+    if (!img.base || name.empty()) return false;
+    const RefTarget* r = nullptr;
+    for (const auto& x : refs)
+        if (x.setting && x.name == name) { r = &x; break; }
+    if (!r) return false;
+    const auto* field = img.base + r->rva + 8;
+    const char t = name[0];
+    if (t == 'f') {
+        float v = 0.0f; std::memcpy(&v, field, 4); outVal = v; return std::isfinite(v);
+    }
+    if (t == 'i') {
+        int32_t v = 0; std::memcpy(&v, field, 4); outVal = static_cast<float>(v); return true;
+    }
+    if (t == 'u') {
+        uint32_t v = 0; std::memcpy(&v, field, 4); outVal = static_cast<float>(v); return true;
+    }
+    if (t == 'b') {
+        outVal = field[0] ? 1.0f : 0.0f; return true;
+    }
+    return false;
+}
+
 size_t ApplyStartupSettings(const Image& img, const std::vector<RefTarget>& refs, const std::string& ini,
                             const std::string& logPath) {
     char buf[16384] = {};

@@ -60,15 +60,18 @@ STDMETHODIMP_(void) Context::OMSetRenderTargetsAndUnorderedAccessViews(UINT nRtv
 STDMETHODIMP_(void) Context::OMSetBlendState(ID3D11BlendState* b, const FLOAT f[4], UINT mask)
 {
     TX_TRACE("Context::OMSetBlendState");
+    TBlend* nb = static_cast<TBlend*>(b);
+    const float nf[4] = {f ? f[0] : 1.0f, f ? f[1] : 1.0f, f ? f[2] : 1.0f, f ? f[3] : 1.0f};
+    if (s_.blend == nb && s_.sampleMask == mask && memcmp(s_.factor, nf, sizeof(nf)) == 0) return;
     if (seg_) {
         SHead(SO_Blend, 0, 0, f ? 1 : 0);
-        SObj(static_cast<TBlend*>(b));
+        SObj(nb);
         uint64_t w[2] = {};
         if (f) memcpy(w, f, 16);
         seg_->words.push_back(w[0]); seg_->words.push_back(w[1]); seg_->words.push_back(mask);
     }
-    holds_.Assign(s_.blend, static_cast<TBlend*>(b));
-    for (int i = 0; i < 4; ++i) s_.factor[i] = f ? f[i] : 1.0f;
+    holds_.Assign(s_.blend, nb);
+    memcpy(s_.factor, nf, sizeof(nf));
     s_.sampleMask = mask;
     dirty_ |= D_PSO | D_BF;
 }
@@ -76,8 +79,10 @@ STDMETHODIMP_(void) Context::OMSetBlendState(ID3D11BlendState* b, const FLOAT f[
 STDMETHODIMP_(void) Context::OMSetDepthStencilState(ID3D11DepthStencilState* d, UINT ref)
 {
     TX_TRACE("Context::OMSetDepthStencilState");
-    if (seg_) { SHead(SO_DS, 0, 0, ref); SObj(static_cast<TDepthStencil*>(d)); }
-    holds_.Assign(s_.ds, static_cast<TDepthStencil*>(d));
+    TDepthStencil* nd = static_cast<TDepthStencil*>(d);
+    if (s_.ds == nd && s_.stencilRef == ref) return;
+    if (seg_) { SHead(SO_DS, 0, 0, ref); SObj(nd); }
+    holds_.Assign(s_.ds, nd);
     s_.stencilRef = ref;
     dirty_ |= D_PSO | D_SREF;
 }
@@ -85,36 +90,40 @@ STDMETHODIMP_(void) Context::OMSetDepthStencilState(ID3D11DepthStencilState* d, 
 STDMETHODIMP_(void) Context::RSSetState(ID3D11RasterizerState* r)
 {
     TX_TRACE("Context::RSSetState");
-    if (seg_) { SHead(SO_RS); SObj(static_cast<TRaster*>(r)); }
-    holds_.Assign(s_.rs, static_cast<TRaster*>(r));
+    TRaster* nr = static_cast<TRaster*>(r);
+    if (s_.rs == nr) return;
+    if (seg_) { SHead(SO_RS); SObj(nr); }
+    holds_.Assign(s_.rs, nr);
     dirty_ |= D_PSO | D_SC;
 }
 
 STDMETHODIMP_(void) Context::RSSetViewports(UINT n, const D3D11_VIEWPORT* v)
 {
     TX_TRACE("Context::RSSetViewports");
+    const UINT c = n > 16 ? 16 : n;
+    if (s_.vpCount == c && (c == 0 || (v && memcmp(s_.vp, v, c * sizeof(D3D11_VIEWPORT)) == 0))) return;
     if (seg_) {
-        const UINT c = n > 16 ? 16 : n;
         SHead(SO_VP, v ? 1 : 0, 0, c);
         if (v) { const size_t at = seg_->words.size(); seg_->words.resize(at + c * 3); memcpy(&seg_->words[at], v, c * sizeof(D3D11_VIEWPORT)); }
         else seg_->words.push_back(n);
     }
-    s_.vpCount = n > 16 ? 16 : n;
-    if (v) memcpy(s_.vp, v, s_.vpCount * sizeof(D3D11_VIEWPORT));
+    s_.vpCount = c;
+    if (v) memcpy(s_.vp, v, c * sizeof(D3D11_VIEWPORT));
     dirty_ |= D_VP | D_SC;
 }
 
 STDMETHODIMP_(void) Context::RSSetScissorRects(UINT n, const D3D11_RECT* r)
 {
     TX_TRACE("Context::RSSetScissorRects");
+    const UINT c = n > 16 ? 16 : n;
+    if (s_.scCount == c && (c == 0 || (r && memcmp(s_.sc, r, c * sizeof(D3D11_RECT)) == 0))) return;
     if (seg_) {
-        const UINT c = n > 16 ? 16 : n;
         SHead(SO_SC, r ? 1 : 0, 0, c);
         if (r) { const size_t at = seg_->words.size(); seg_->words.resize(at + c * 2); memcpy(&seg_->words[at], r, c * sizeof(D3D11_RECT)); }
         else seg_->words.push_back(n);
     }
-    s_.scCount = n > 16 ? 16 : n;
-    if (r) memcpy(s_.sc, r, s_.scCount * sizeof(D3D11_RECT));
+    s_.scCount = c;
+    if (r) memcpy(s_.sc, r, c * sizeof(D3D11_RECT));
     dirty_ |= D_SC;
 }
 

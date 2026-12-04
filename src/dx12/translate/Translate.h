@@ -108,6 +108,7 @@ void HoldView(ID3D11ShaderResourceView* view, int delta);
 void GetNative(ID3D11Device* device, void** d3d12Device, void** d3d12Queue);
 
 // Live runtime control of TxSubdiv curved PN-Triangle curvature, 3D volumetric snowpack buildup, and micro-relief.
+void SetSubdivEnabled(ID3D11Device* device, bool enabled);
 void SetSubdivParams(ID3D11Device* device, float curvatureGain, float snowDepthU, float displaceAmp);
 
 // Wave 35: Live runtime planetary ocean wave & dual-moon tidal state for 3D geometric water vertex displacement inside raw::tx.

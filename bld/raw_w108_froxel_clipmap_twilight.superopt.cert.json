@@ -1,0 +1,1137 @@
+{
+  "schema": "buildlang.superopt-cert/v1",
+  "target": "c",
+  "mir_before_sha256": "906deb420677028e8cf404529f62e0e03748d22746928c55a5ecd30cfcbe29e1",
+  "mir_after_sha256": "f505369a351e5a7a108d6bd50ccf0350c242f516cac3f8cdf6583a12dd5f54f7",
+  "functions_visited": 21,
+  "rewrites_applied": 20,
+  "total_cost_before": 73,
+  "total_cost_after": 30,
+  "verified": true,
+  "steps": [
+    {
+      "function": "hg_phase",
+      "block_id": 0,
+      "stmt_index": 2,
+      "dest_local": 5,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              4607182418800017408,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 1
+              },
+              "right": {
+                "Local": 1
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "Local": 1
+            },
+            {
+              "Local": 1
+            },
+            {
+              "FloatBits": [
+                4607182418800017408,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "hg_phase",
+      "block_id": 5,
+      "stmt_index": 0,
+      "dest_local": 6,
+      "rule": "R12_FLOAT_MUL_TWO_ADD",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "FloatBits": [
+              4611686018427387904,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "Local": 1
+          }
+        }
+      },
+      "after": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "Local": 1
+          },
+          "right": {
+            "Local": 1
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 1,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "hg_phase",
+      "block_id": 5,
+      "stmt_index": 2,
+      "dest_local": 8,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Sub",
+          "left": {
+            "Local": 5
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 6
+              },
+              "right": {
+                "Local": 0
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "UnaryOp": {
+                "op": "Neg",
+                "operand": {
+                  "Local": 6
+                }
+              }
+            },
+            {
+              "Local": 0
+            },
+            {
+              "Local": 5
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 3,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "dual_lobe_phase",
+      "block_id": 2,
+      "stmt_index": 1,
+      "dest_local": 6,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4605200834963974390,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 2
+              }
+            }
+          },
+          "right": {
+            "Local": 5
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                4605200834963974390,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 2
+            },
+            {
+              "Local": 5
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "optical_airmass",
+      "block_id": 5,
+      "stmt_index": 1,
+      "dest_local": 13,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Sub",
+          "left": {
+            "FloatBits": [
+              0,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4593311331947716280,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 11
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                13816683368802492088,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 11
+            },
+            {
+              "FloatBits": [
+                0,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "optical_airmass",
+      "block_id": 6,
+      "stmt_index": 1,
+      "dest_local": 16,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "Local": 10
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4594572339843380019,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 14
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                4594572339843380019,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 14
+            },
+            {
+              "Local": 10
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 17,
+      "stmt_index": 5,
+      "dest_local": 40,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              4622945017495814144,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4585925428558828667,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 35
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                4585925428558828667,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 35
+            },
+            {
+              "FloatBits": [
+                4622945017495814144,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 18,
+      "stmt_index": 1,
+      "dest_local": 46,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4550772851883365903,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 44
+              }
+            }
+          },
+          "right": {
+            "FloatBits": [
+              4533201175231652948,
+              {
+                "Float": "F64"
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                4550772851883365903,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 44
+            },
+            {
+              "FloatBits": [
+                4533201175231652948,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 20,
+      "stmt_index": 1,
+      "dest_local": 50,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Sub",
+          "left": {
+            "FloatBits": [
+              0,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 47
+              },
+              "right": {
+                "Local": 38
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "UnaryOp": {
+                "op": "Neg",
+                "operand": {
+                  "Local": 47
+                }
+              }
+            },
+            {
+              "Local": 38
+            },
+            {
+              "FloatBits": [
+                0,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 3,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 30,
+      "stmt_index": 10,
+      "dest_local": 70,
+      "rule": "R28_PURE_CSE",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 17
+          },
+          "right": {
+            "Local": 63
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 65,
+          "equivalent": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 17
+              },
+              "right": {
+                "Local": 63
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 30,
+      "stmt_index": 11,
+      "dest_local": 71,
+      "rule": "R28_PURE_CSE",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 65
+          },
+          "right": {
+            "Local": 23
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 66,
+          "equivalent": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 65
+              },
+              "right": {
+                "Local": 23
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 30,
+      "stmt_index": 16,
+      "dest_local": 75,
+      "rule": "R28_PURE_CSE",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 17
+          },
+          "right": {
+            "Local": 63
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 65,
+          "equivalent": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 17
+              },
+              "right": {
+                "Local": 63
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 30,
+      "stmt_index": 17,
+      "dest_local": 76,
+      "rule": "R28_PURE_CSE",
+      "before": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 65
+          },
+          "right": {
+            "Local": 23
+          }
+        }
+      },
+      "after": {
+        "ReuseLocal": {
+          "local": 66,
+          "equivalent": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 65
+              },
+              "right": {
+                "Local": 23
+              }
+            }
+          }
+        }
+      },
+      "cost_before": 3,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 37,
+      "stmt_index": 2,
+      "dest_local": 93,
+      "rule": "R13_FLOAT_DIV_POW2_MUL",
+      "before": {
+        "BinOp": {
+          "op": "Div",
+          "left": {
+            "Local": 91
+          },
+          "right": {
+            "FloatBits": [
+              4656722014701092864,
+              {
+                "Float": "F64"
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "BinOp": {
+          "op": "Mul",
+          "left": {
+            "Local": 91
+          },
+          "right": {
+            "FloatBits": [
+              4557642822898941952,
+              {
+                "Float": "F64"
+              }
+            ]
+          }
+        }
+      },
+      "cost_before": 8,
+      "cost_after": 3,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 40,
+      "stmt_index": 2,
+      "dest_local": 99,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              4653144498533426004,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 97
+              },
+              "right": {
+                "FloatBits": [
+                  4594103965482133488,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "Local": 97
+            },
+            {
+              "FloatBits": [
+                4594103965482133488,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "FloatBits": [
+                4653144498533426004,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 49,
+      "stmt_index": 2,
+      "dest_local": 121,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              13839561654909534208,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "Local": 119
+              },
+              "right": {
+                "FloatBits": [
+                  4619567317775286272,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "Local": 119
+            },
+            {
+              "FloatBits": [
+                4619567317775286272,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "FloatBits": [
+                13839561654909534208,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 51,
+      "stmt_index": 1,
+      "dest_local": 125,
+      "rule": "R2_CONST_FOLD_FLOAT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              4587366580439587226,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "FloatBits": [
+              4579800533065604792,
+              {
+                "Float": "F64"
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "FloatBits": [
+          4589348164275630244,
+          {
+            "Float": "F64"
+          }
+        ]
+      },
+      "cost_before": 1,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 51,
+      "stmt_index": 3,
+      "dest_local": 127,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Sub",
+          "left": {
+            "FloatBits": [
+              0,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4589348164275630244,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 123
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                13812720201130406052,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 123
+            },
+            {
+              "FloatBits": [
+                0,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 52,
+      "stmt_index": 1,
+      "dest_local": 130,
+      "rule": "R2_CONST_FOLD_FLOAT",
+      "before": {
+        "BinOp": {
+          "op": "Add",
+          "left": {
+            "FloatBits": [
+              4597094355634707497,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "FloatBits": [
+              4572414629676717179,
+              {
+                "Float": "F64"
+              }
+            ]
+          }
+        }
+      },
+      "after": {
+        "FloatBits": [
+          4597274499619802317,
+          {
+            "Float": "F64"
+          }
+        ]
+      },
+      "cost_before": 1,
+      "cost_after": 0,
+      "error_witness": {
+        "kind": "bit_exact"
+      }
+    },
+    {
+      "function": "main",
+      "block_id": 52,
+      "stmt_index": 3,
+      "dest_local": 132,
+      "rule": "R18_FMA_CONTRACT",
+      "before": {
+        "BinOp": {
+          "op": "Sub",
+          "left": {
+            "FloatBits": [
+              0,
+              {
+                "Float": "F64"
+              }
+            ]
+          },
+          "right": {
+            "BinOp": {
+              "op": "Mul",
+              "left": {
+                "FloatBits": [
+                  4597274499619802317,
+                  {
+                    "Float": "F64"
+                  }
+                ]
+              },
+              "right": {
+                "Local": 124
+              }
+            }
+          }
+        }
+      },
+      "after": {
+        "Call": {
+          "func": "fma",
+          "args": [
+            {
+              "FloatBits": [
+                13820646536474578125,
+                {
+                  "Float": "F64"
+                }
+              ]
+            },
+            {
+              "Local": 124
+            },
+            {
+              "FloatBits": [
+                0,
+                {
+                  "Float": "F64"
+                }
+              ]
+            }
+          ],
+          "ret_ty": {
+            "Float": "F64"
+          }
+        }
+      },
+      "cost_before": 4,
+      "cost_after": 2,
+      "error_witness": {
+        "kind": "bounded_ulp",
+        "max_ulps": 1
+      }
+    }
+  ],
+  "cert_sha256": "21b8c5897df8e792640319fbe11bfebccbee33835110e05fbc57acdbc118f77a"
+}

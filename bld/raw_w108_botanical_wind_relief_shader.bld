@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+// Wave 108 Pure BuildLang Multi-Backend Shader Kernel for Skyrim RAW DX12:
+// Zero-Bitmap Analytic Da Vinci Botanical Branching + Quadratic Bezier Micro-Relief +
+// WindFlow Canopy Sway & Snow-Load Sag + Froxel Beer-Lambert Transmittance + ReSTIR Disocclusion
+// Compiles from one BuildLang source to HLSL (DXC SM 6.6/6.10 DXIL), SPIR-V, WGSL, GLSL, and MSL.
+
+pub fn raw_w108_davinci_child_radius(parent_r: f32, split_ratio: f32) -> f32 {
+    let r: f32 = max(parent_r, 0.002f32);
+    let s: f32 = clamp(split_ratio, 0.15f32, 0.85f32);
+    let child_scale: f32 = sqrt(s) * (0.94f32 + 0.06f32 * s);
+    return r * child_scale;
+}
+
+pub fn raw_w108_windflow_sway_cm(norm_height: f32, wind_speed: f32, snow_load: f32, phase_sin: f32) -> f32 {
+    let h: f32 = clamp(norm_height, 0.0f32, 1.0f32);
+    let h2: f32 = h * h;
+    let w: f32 = clamp(wind_speed, 0.0f32, 2.5f32);
+    let snow: f32 = clamp(snow_load, 0.0f32, 1.0f32);
+    let damp: f32 = 1.0f32 / (1.0f32 + 0.65f32 * snow);
+    let gust: f32 = h2 * w * 18.0f32 * damp * phase_sin;
+    let sag: f32 = 0.0f32 - h2 * snow * 24.0f32;
+    return gust + sag;
+}
+
+pub fn raw_w108_bezier_bark_relief(u_in: f32, ridge_lo: f32, ridge_mid: f32, ridge_hi: f32) -> f32 {
+    let u: f32 = clamp(u_in, 0.0f32, 1.0f32);
+    let omu: f32 = 1.0f32 - u;
+    return omu * omu * ridge_lo + 2.0f32 * omu * u * ridge_mid + u * u * ridge_hi;
+}
+
+pub fn raw_w108_froxel_transmittance(sigma_t: f32, slice_dz: f32) -> f32 {
+    let tau: f32 = max(sigma_t, 0.0f32) * max(slice_dz, 0.0f32);
+    let denom: f32 = 1.0f32 + tau + 0.5f32 * tau * tau + 0.166667f32 * tau * tau * tau;
+    return clamp(1.0f32 / denom, 0.0001f32, 1.0f32);
+}
+
+pub fn raw_w108_disocclusion_weight(rel_depth: f32, normal_dot: f32, motion_px: f32) -> f32 {
+    let depth_gate: f32 = clamp(1.0f32 - rel_depth * 20.0f32, 0.0f32, 1.0f32);
+    let norm_gate: f32 = clamp((normal_dot - 0.85f32) * 6.6667f32, 0.0f32, 1.0f32);
+    let pan_atten: f32 = 1.0f32 / (1.0f32 + 0.08f32 * motion_px * motion_px);
+    return clamp(0.92f32 * depth_gate * norm_gate * pan_atten, 0.0f32, 0.92f32);
+}

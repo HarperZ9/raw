@@ -50,6 +50,7 @@ Part of THE PLAYGROUND ([harperz9.github.io/playground/](https://harperz9.github
 
 - **DX12 and DXR pipeline work:** D3D11-to-D3D12 translation (`raw::tx`), per-frame BLAS and TLAS builds from intercepted geometry and skinned actors, inline `RayQuery` hardware ray-traced sun shadows, area point-light shadows, RTAO, multi-bounce indirect diffuse, and glossy reflections. On supported GPUs, the bridge also initializes SM 6.6 mesh shader subdivision (`RAW-MESH`), a 65K bindless descriptor heap, async compute, and `ExecuteIndirect` batching.
 - **Deferred lighting and world passes on top of that pipeline:** GGX and 4-slab layered BRDF shading, TruePBR (`_rmaos.dds`) and ENB Complex Material (`_m.dds`) texture reads, 36-step 3D Perlin-Worley volumetric clouds, `160x90x64` froxel fog, depth-free Gerstner wave parallax water with Beer-Lambert absorption, procedural weather, a 5-pass DoF camera suite, LUT support from `raw_luts/`, and RAWLSS 5.5 temporal reconstruction (an open SM 6.6 FP16 pass, separate from NVIDIA DLSS 5).
+- **Pure BuildLang (`bld/`) kernels and shaders:** Deterministic BuildLang v2.9.0 modules (`raw_w108_froxel_clipmap_twilight.bld`, `raw_w108_restir_gi_disocclusion.bld`, `raw_w108_botanical_wind_relief_shader.bld`, plus prior Waves 93-97 kernels) compile directly to superopt-certified native CPU verifiers with fail-closed planted controls and to HLSL/DXIL (`dxc -T lib_6_6`), SPIR-V, WGSL, GLSL, and Metal MSL from one source.
 
 ## Building From Source
 

@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+// Wave 112 Pure BuildLang Structured Multi-Backend GPU Shader Library
+// Targets: HLSL (DXC SM 6.6/6.10), SPIR-V, WGSL, GLSL, Metal MSL 3.1
+// Flagship: RAW DX12 (Skyrim / Creation Engine Replacement)
+// Pure f32 single-exit structured kernels for Nordic forest canopy stratification,
+// stream-valley wetness SDF, glacial boulder moss blending, Laplacian terrain micro-detail,
+// and pine needle wind sway.
+
+pub fn raw_w112_nordic_canopy_mask(elev_m: f32, slope: f32, elev_min: f32, elev_max: f32) -> f32 {
+    let in_elev: f32 = clamp((elev_m - elev_min) / max(elev_max - elev_min, 1.0f32), 0.0f32, 1.0f32);
+    let arch: f32 = 4.0f32 * in_elev * (1.0f32 - in_elev);
+    let slope_ok: f32 = clamp((0.62f32 - slope) * 4.0f32, 0.0f32, 1.0f32);
+    return clamp(arch * slope_ok, 0.0f32, 1.0f32);
+}
+
+pub fn raw_w112_stream_wetness_sdf(dist_stream_m: f32, band_width_m: f32) -> f32 {
+    let w: f32 = max(band_width_m, 1.0f32);
+    let q: f32 = clamp((dist_stream_m * dist_stream_m) / (2.0f32 * w * w), 0.0f32, 16.0f32);
+    return 1.0f32 / (1.0f32 + q + 0.5f32 * q * q);
+}
+
+pub fn raw_w112_boulder_moss_blend(up_dot: f32, wetness: f32, north_dot: f32) -> f32 {
+    let up_w: f32 = clamp((up_dot - 0.35f32) * 1.8f32, 0.0f32, 1.0f32);
+    let dir_w: f32 = clamp(0.55f32 + 0.45f32 * north_dot, 0.0f32, 1.0f32);
+    return clamp(up_w * dir_w * (0.30f32 + 0.70f32 * clamp(wetness, 0.0f32, 1.0f32)), 0.0f32, 1.0f32);
+}
+
+pub fn raw_w112_laplacian_micro_detail(x: f32, z: f32, roughness: f32) -> f32 {
+    let n1: f32 = sin(x * 0.17f32 + z * 0.11f32) * cos(x * 0.09f32 - z * 0.21f32);
+    let n2: f32 = 0.5f32 * sin(x * 0.53f32 - z * 0.47f32);
+    return clamp((n1 + n2) * roughness, -2.5f32, 2.5f32);
+}
+
+pub fn raw_w112_pine_wind_sway(height_frac: f32, wind_speed: f32, time_s: f32, phase: f32) -> f32 {
+    let h: f32 = clamp(height_frac, 0.0f32, 1.0f32);
+    let gust: f32 = sin(time_s * 1.8f32 + phase) + 0.35f32 * sin(time_s * 4.3f32 + phase * 1.7f32);
+    return h * h * clamp(wind_speed, 0.0f32, 30.0f32) * 0.025f32 * gust;
+}

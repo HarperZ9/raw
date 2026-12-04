@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: MIT
+// Wave 112 Pure BuildLang Engine: Skyrim RAW DX12 2 km x 2 km Nordic Forest Biome PCG
+// Flagship: RAW DX12 (Skyrim / Creation Engine Replacement)
+// Clean-room synthesis of procedural Nordic forest biome generation:
+//   - Couples multi-band Laplacian elevation, finite-difference slope, and carved glacial stream
+//     wetness across a 2000 m x 2000 m highland biome
+//   - Stratifies pine & spruce canopy masks by elevation, slope, and stream clearance with strict
+//     non-violation guarantees (0 trees underwater, 0 trees on sheer cliffs)
+//   - Executes deterministic Poisson-disk mossy glacial boulder scatter (r_min = 6.5 m) with exact
+//     pairwise clearance verification (0 overlapping boulders) and wetness-coupled moss blend
+//   - Planted failing control (--planted-boulder-overlap): disables Poisson-disk clearance and
+//     water/cliff tree masks -> creates overlapping boulders and underwater/cliff trees -> exit 2
+
+fn abs_f(x: f64) -> f64 {
+    if x < 0.0 { return 0.0 - x; }
+    return x;
+}
+
+fn max_f(a: f64, b: f64) -> f64 {
+    if a > b { return a; }
+    return b;
+}
+
+fn clamp_f(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { return lo; }
+    if x > hi { return hi; }
+    return x;
+}
+
+fn fnv1a_mix(hash: u64, val: u64) -> u64 {
+    return (hash ^ val).wrapping_mul(1099511628211u64);
+}
+
+// Stream centerline x_stream(z) winding through the 2 km x 2 km Nordic valley
+fn stream_center_x(z: f64) -> f64 {
+    return 1000.0 + 260.0 * sin(z * 0.0024) + 95.0 * cos(z * 0.0057);
+}
+
+// Multi-band Laplacian Nordic highland elevation (meters above stream water level 0.0 m)
+fn eval_nordic_elevation(x: f64, z: f64) -> f64 {
+    let sx: f64 = stream_center_x(z);
+    let dist_stream: f64 = abs_f(x - sx);
+    // U-shaped glacial valley floor carving below water level near stream center
+    let valley: f64 = -4.5 + 0.14 * dist_stream + 0.00018 * dist_stream * dist_stream;
+    let ridge_macro: f64 = 48.0 * sin(x * 0.0021 + 0.4) * cos(z * 0.0019 - 0.2);
+    let ridge_mid: f64 = 16.5 * sin(x * 0.0085 - z * 0.0062);
+    let knoll_micro: f64 = 3.2 * cos(x * 0.028 + z * 0.031);
+    let valley_blend: f64 = clamp_f(dist_stream / 140.0, 0.0, 1.0);
+    return valley + valley_blend * (ridge_macro + ridge_mid + knoll_micro);
+}
+
+fn eval_nordic_slope(x: f64, z: f64) -> f64 {
+    let eps: f64 = 2.0;
+    let hx0: f64 = eval_nordic_elevation(x - eps, z);
+    let hx1: f64 = eval_nordic_elevation(x + eps, z);
+    let hz0: f64 = eval_nordic_elevation(x, z - eps);
+    let hz1: f64 = eval_nordic_elevation(x, z + eps);
+    let gx: f64 = (hx1 - hx0) / (2.0 * eps);
+    let gz: f64 = (hz1 - hz0) / (2.0 * eps);
+    return sqrt(gx * gx + gz * gz);
+}
+
+fn eval_stream_wetness(x: f64, z: f64) -> f64 {
+    let dist_stream: f64 = abs_f(x - stream_center_x(z));
+    return exp(0.0 - (dist_stream * dist_stream) / (2.0 * 110.0 * 110.0));
+}
+
+fn hash_unit(seed: u64, idx: u64) -> f64 {
+    let mut h: u64 = 14695981039346656037u64;
+    h = fnv1a_mix(h, seed);
+    h = fnv1a_mix(h, idx.wrapping_mul(11400714819323198485u64));
+    h = h ^ (h >> 29u64);
+    h = h.wrapping_mul(2246822519u64);
+    return ((h & 1048575u64) as f64) / 1048576.0;
+}
+
+fn main() -> i32 ~ Console + Clock + Environment {
+    let t_start: u64 = clock_ns();
+    let mut planted_overlap: bool = false;
+    let argc: usize = args_count();
+    let mut ai: usize = 1;
+    while ai < argc {
+        if args_get(ai) == "--planted-boulder-overlap" {
+            planted_overlap = true;
+        }
+        ai = ai + 1;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1) 64 x 64 Biome Canopy Stratification over 2000 m x 2000 m
+    // -------------------------------------------------------------------------
+    let grid_n: usize = 64;
+    let cell_m: f64 = 2000.0 / (grid_n as f64);
+    let mut pine_count: usize = 0;
+    let mut spruce_count: usize = 0;
+    let mut water_cells: usize = 0;
+    let mut illegal_trees: usize = 0;
+    let mut wetness_sum: f64 = 0.0;
+
+    let mut gx: usize = 0;
+    while gx < grid_n {
+        let mut gz: usize = 0;
+        while gz < grid_n {
+            let x: f64 = ((gx as f64) + 0.5) * cell_m;
+            let z: f64 = ((gz as f64) + 0.5) * cell_m;
+            let elev: f64 = eval_nordic_elevation(x, z);
+            let slope: f64 = eval_nordic_slope(x, z);
+            let wet: f64 = eval_stream_wetness(x, z);
+            wetness_sum = wetness_sum + wet;
+
+            if elev <= 0.0 {
+                water_cells = water_cells + 1;
+            }
+
+            let mut place_pine: bool = false;
+            let mut place_spruce: bool = false;
+
+            if planted_overlap {
+                // Fault: ignores water and sheer-cliff exclusions
+                if elev < 95.0 {
+                    place_pine = true;
+                } else {
+                    place_spruce = true;
+                }
+            } else {
+                // Pine occupies sheltered lower-to-mid slopes above stream level;
+                // Spruce dominates cooler higher sub-alpine slopes
+                if elev > 3.5 && elev <= 85.0 && slope <= 0.55 {
+                    place_pine = true;
+                } else if elev > 85.0 && elev <= 260.0 && slope <= 0.62 {
+                    place_spruce = true;
+                }
+            }
+
+            if place_pine {
+                pine_count = pine_count + 1;
+                if elev <= 0.0 || slope > 0.72 {
+                    illegal_trees = illegal_trees + 1;
+                }
+            }
+            if place_spruce {
+                spruce_count = spruce_count + 1;
+                if elev <= 0.0 || slope > 0.72 {
+                    illegal_trees = illegal_trees + 1;
+                }
+            }
+            gz = gz + 1;
+        }
+        gx = gx + 1;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2) Poisson-Disk Mossy Glacial Boulder Scatter (r_min = 6.5 m)
+    // -------------------------------------------------------------------------
+    let r_min: f64 = 6.5;
+    let mut bx: Vec<f64> = Vec::new();
+    let mut bz: Vec<f64> = Vec::new();
+    let mut bmoss: Vec<f64> = Vec::new();
+
+    let n_candidates: usize = 240;
+    let mut ci: usize = 0;
+    while ci < n_candidates {
+        // Cluster candidates along valley shoulders and stream terraces where glacial erratics settle
+        let cz: f64 = 60.0 + 1880.0 * hash_unit(99112u64, (ci as u64) * 2u64 + 1u64);
+        let lat_offset: f64 = (hash_unit(99112u64, (ci as u64) * 2u64 + 2u64) - 0.5) * 160.0;
+        let cx: f64 = stream_center_x(cz) + lat_offset;
+        let celev: f64 = eval_nordic_elevation(cx, cz);
+
+        let mut ok: bool = celev > 0.5;
+        if planted_overlap {
+            // Fault: skip Poisson-disk clearance and force duplicate tight cluster
+            ok = true;
+        } else if ok {
+            let mut bi: usize = 0;
+            while bi < bx.len() {
+                let dx: f64 = cx - bx[bi];
+                let dz: f64 = cz - bz[bi];
+                if dx * dx + dz * dz < r_min * r_min {
+                    ok = false;
+                }
+                bi = bi + 1;
+            }
+        }
+
+        if ok {
+            bx.push(cx);
+            bz.push(cz);
+            let wet: f64 = eval_stream_wetness(cx, cz);
+            let moss: f64 = clamp_f(0.25 + 0.70 * wet, 0.0, 1.0);
+            bmoss.push(moss);
+        }
+        ci = ci + 1;
+    }
+
+    // Independent pairwise clearance verifier across all placed boulders
+    let mut overlap_count: usize = 0;
+    let mut min_boulder_dist: f64 = 999999.0;
+    let mut moss_sum: f64 = 0.0;
+    let n_boulders: usize = bx.len();
+    let mut i: usize = 0;
+    while i < n_boulders {
+        moss_sum = moss_sum + bmoss[i];
+        let mut j: usize = i + 1;
+        while j < n_boulders {
+            let dx: f64 = bx[i] - bx[j];
+            let dz: f64 = bz[i] - bz[j];
+            let d: f64 = sqrt(dx * dx + dz * dz);
+            if d < min_boulder_dist {
+                min_boulder_dist = d;
+            }
+            if d < r_min - 0.000001 {
+                overlap_count = overlap_count + 1;
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    let mean_moss: f64 = moss_sum / max_f(n_boulders as f64, 1.0);
+    let mean_wetness: f64 = wetness_sum / ((grid_n * grid_n) as f64);
+
+    let mut digest: u64 = 14695981039346656037u64;
+    digest = fnv1a_mix(digest, pine_count as u64);
+    digest = fnv1a_mix(digest, spruce_count as u64);
+    digest = fnv1a_mix(digest, n_boulders as u64);
+    digest = fnv1a_mix(digest, overlap_count as u64);
+
+    let elapsed_us: u64 = (clock_ns() - t_start) / 1000u64;
+
+    println("RAW_NORDIC_BIOME_W112 planted={} pine={} spruce={} water_cells={} illegal_trees={} boulders={} overlap_count={} min_boulder_dist={} mean_moss={} mean_wetness={} digest={} elapsed_us={}",
+        if planted_overlap { 1 } else { 0 },
+        pine_count,
+        spruce_count,
+        water_cells,
+        illegal_trees,
+        n_boulders,
+        overlap_count,
+        min_boulder_dist,
+        mean_moss,
+        mean_wetness,
+        digest,
+        elapsed_us
+    );
+
+    if illegal_trees > 0 || overlap_count > 0 || pine_count < 120 || spruce_count < 120 || n_boulders < 60 || water_cells == 0 {
+        println("RAW_NORDIC_BIOME_W112_FAIL biome_or_poisson_invariant_broken");
+        return 2;
+    }
+    println("RAW_NORDIC_BIOME_W112_PASS");
+    return 0;
+}

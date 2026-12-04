@@ -223,8 +223,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float3 nGeom = reconstructGeomNormal(p, wpC, z);
 
     // Measure pixel motion magnitude + 4-neighbor motion divergence (detects moving NPCs/weapons/torches instantly!):
-    const float2 mvRaw = hasMotion != 0u ? Motion.Load(int3(p, 0)) : float2(0.0f, 0.0f);
-    const float2 mvC = all(isfinite(mvRaw)) ? mvRaw : float2(0.0f, 0.0f);
+    // When game motion vectors are unavailable (hasMotion == 0), fall back to analytic prevWorldToClip camera motion
+    // so RT sun shadows, RTAO, and RT GI reproject accurately across camera pans instead of smearing at mv=(0,0).
+    const float2 uvC = (float2(p) + 0.5f) * dims.zw;
+    const float2 mvRaw = hasMotion != 0u ? Motion.Load(int3(p, 0)) : analyticCamMotionUv(uvC, wpC);
+    const float2 mvC = all(isfinite(mvRaw)) ? clamp(mvRaw, -0.25f.xx, 0.25f.xx) : float2(0.0f, 0.0f);
     const float pxVel = length(mvC * dims.xy);
     float mvDivPx = 0.0f;
     if (hasMotion != 0u) {

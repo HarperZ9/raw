@@ -66,7 +66,7 @@ struct ApexV60Director {
     std::atomic<float> lockedStaggerFlash01{0.0f};
     std::atomic<int32_t> lockedTacticCode{0};
     // Rendering Feature Toggles
-    std::atomic<bool> upscale4kEnabled{true};
+    std::atomic<bool> upscale4kEnabled{false};
     std::atomic<bool> neuralBc7Enabled{true};
 };
 

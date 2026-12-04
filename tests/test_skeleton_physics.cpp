@@ -3,6 +3,7 @@
 // Export: int raw::rt::RunSkeletonPhysicsTests(void (*checkFn)(bool, const char*) = nullptr)
 // Original work, MIT.
 
+#include "../src/engine_rt/rt_live_config.h"
 #include "../src/engine_rt/rt_skeleton_ik.h"
 #include "../src/engine_rt/rt_softbody.h"
 
@@ -189,6 +190,24 @@ int RunSkeletonPhysicsTests(void (*checkFn)(bool, const char*)) {
         spine2.SetChildren(spineKids, 8, 7, 4);
         head.SetChildren(headKids, 3, 3, 1);
 
+        // First confirm v7.6.0 safe default preserves Havok pelvis/limb bones while keeping spine/head + XPBD active.
+        const LiveEngineConfig savedCfg = GetLiveConfig();
+        const LiveEngineConfig defCfg   = DefaultLiveEngineConfig();
+        check(!defCfg.fbtExperimentalEnabled && !defCfg.ikLimbOverrideEnabled,
+              "skel_v760_safe_defaults_preserve_havok_limbs");
+        SetLiveConfigSnapshot(defCfg);
+
+        uint32_t safeIkCount = 0, safeXpbdCount = 0, safeUpdatedNodes = 0;
+        StepSkeletonSubtree(root.bytes, 0x12344u, 1.0f / 60.0f, 0.1f,
+                            &safeIkCount, &safeXpbdCount, &safeUpdatedNodes, false);
+        check(safeIkCount == 2u && safeXpbdCount == 4u,
+              "skel_safe_default_touches_only_chest_head_and_4_xpbd_chains");
+
+        // Now opt into full limb IK override and verify all 5 humanoid bones are reached across NULL holes.
+        LiveEngineConfig optInCfg = defCfg;
+        optInCfg.ikLimbOverrideEnabled = true;
+        SetLiveConfigSnapshot(optInCfg);
+
         // Step 20 frames with gentle root motion so XPBD & IK both activate visibly
         uint32_t ikCount = 0, xpbdCount = 0, updatedNodes = 0;
         for (int f = 0; f < 20; ++f) {
@@ -198,6 +217,8 @@ int RunSkeletonPhysicsTests(void (*checkFn)(bool, const char*)) {
             StepSkeletonSubtree(root.bytes, 0x12345u, 1.0f / 60.0f, float(f) / 60.0f,
                                 &ikCount, &xpbdCount, &updatedNodes, false);
         }
+
+        SetLiveConfigSnapshot(savedCfg);
 
         check(ikCount == 5u, "skel_ik_hits_all_5_humanoid_bones_across_null_holes");
         check(xpbdCount == 4u, "skel_xpbd_hits_hair_cloak_breast_quiver_beyond_size_offset");

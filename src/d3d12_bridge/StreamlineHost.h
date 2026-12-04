@@ -65,7 +65,7 @@ public:
 private:
     StreamlineHost() = default;
     StreamlineCaps m_caps{};
-    int m_mode = 1;
+    int m_mode = 0; // Default Off when RAWLSS is active (avoids double-TAA); user selects DLAA/DLSS-RR/DLSS in GUI Tab 4
     bool m_reflexOn = true;
     bool m_deepDvcOn = false;
     bool m_tried = false;

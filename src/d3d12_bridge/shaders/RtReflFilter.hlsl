@@ -148,10 +148,11 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
 
     // 3) Motion-vector temporal reprojection + roughness-adaptive SVGF variance clamp:
     const float2 uv = (floor(at.xy) + 0.5f) * dims.zw;
-    const float2 mvRaw = Motion.Load(ip);
-    const float2 mv = (any(isnan(mvRaw)) || any(isinf(mvRaw))) ? 0.0f.xx : mvRaw;
+    const bool hasLiveMv = (flags.x & FLAG_HAS_MOTION) != 0u;
+    const float2 mvRaw = hasLiveMv ? Motion.Load(ip) : analyticCamMotionUv(uv, wpC);
+    const float2 mv = (any(isnan(mvRaw)) || any(isinf(mvRaw))) ? 0.0f.xx : clamp(mvRaw, -0.25f.xx, 0.25f.xx);
     const float2 puv = uv + mv;
-    if (all(puv > 0.005f) && all(puv < 0.995f)) {
+    if (proj.z >= 1.5f && all(puv > 0.005f) && all(puv < 0.995f)) {
         const float4 prev = sanitizeReflTap(HistPrev.SampleLevel(Lin, puv, 0.0f));
         if (prev.a > 0.01f) {
             const float clampSig = lerp(0.95f, 1.25f, lobeT);

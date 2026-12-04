@@ -69,19 +69,22 @@ float4 rawlss85_4k_fs(float4 svPos : SV_Position) : SV_Target0 {
     const float2 edgeStep = (gx > gy) ? float2(0.0f, qSub.y * invIn.y * 1.5f) : float2(qSub.x * invIn.x * 1.5f, 0.0f);
     const float3 kEdge = karisFwd85(Hist0.SampleLevel(Lin, uv4K + edgeStep, 0.0f).rgb);
 
-    const float2 mvRaw = Motion1080.SampleLevel(Lin, uv4K, 0.0f);
-    const float2 mv = (any(isnan(mvRaw)) || any(isinf(mvRaw)) || length(mvRaw) > 0.5f) ? 0.0f.xx : mvRaw;
-    const float2 mvERaw = Motion1080.SampleLevel(Lin, uv4K + float2(invIn.x, 0.0f), 0.0f);
-    const float2 mvSRaw = Motion1080.SampleLevel(Lin, uv4K + float2(0.0f, invIn.y), 0.0f);
-    const float2 mvE = (any(isnan(mvERaw)) || any(isinf(mvERaw)) || length(mvERaw) > 0.5f) ? mv : mvERaw;
-    const float2 mvS = (any(isnan(mvSRaw)) || any(isinf(mvSRaw)) || length(mvSRaw) > 0.5f) ? mv : mvSRaw;
-    const float mvDiv = saturate((length(mv - mvE) + length(mv - mvS)) * 32.0f);
     const float z0 = Depth1080.SampleLevel(Lin, uv4K, 0.0f);
     const float zE = Depth1080.SampleLevel(Lin, uv4K + float2(invIn.x, 0.0f), 0.0f);
     const float zS = Depth1080.SampleLevel(Lin, uv4K + float2(0.0f, invIn.y), 0.0f);
     const float depthDisocc = saturate((abs(z0 - zE) + abs(z0 - zS)) / max(abs(z0) * 0.08f, 1.0e-4f));
 
-    const uint fIdx = uint(dims.z);
+    const bool hasLiveMv85 = (flags.x & FLAG_HAS_MOTION) != 0u;
+    const float2 mvFallback85 = (z0 < 0.99998f) ? analyticCamMotionUv(uv4K, worldAt(uv4K * inSize - 0.5f, z0)) : 0.0f.xx;
+    const float2 mvRaw = hasLiveMv85 ? Motion1080.SampleLevel(Lin, uv4K, 0.0f) : mvFallback85;
+    const float2 mv = (any(isnan(mvRaw)) || any(isinf(mvRaw)) || length(mvRaw) > 0.25f) ? 0.0f.xx : mvRaw;
+    const float2 mvERaw = hasLiveMv85 ? Motion1080.SampleLevel(Lin, uv4K + float2(invIn.x, 0.0f), 0.0f) : mv;
+    const float2 mvSRaw = hasLiveMv85 ? Motion1080.SampleLevel(Lin, uv4K + float2(0.0f, invIn.y), 0.0f) : mv;
+    const float2 mvE = (any(isnan(mvERaw)) || any(isinf(mvERaw)) || length(mvERaw) > 0.25f) ? mv : mvERaw;
+    const float2 mvS = (any(isnan(mvSRaw)) || any(isinf(mvSRaw)) || length(mvSRaw) > 0.25f) ? mv : mvSRaw;
+    const float mvDiv = saturate((length(mv - mvE) + length(mv - mvS)) * 32.0f);
+
+    const uint fIdx = uint(proj.z);
     const float d0 = length(qSub - rookJitter85(fIdx));
     const float d1 = length(qSub - rookJitter85(fIdx + 1u));
     const float d2 = length(qSub - rookJitter85(fIdx + 2u));

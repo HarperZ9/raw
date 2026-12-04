@@ -2493,6 +2493,7 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     fc.camera = m->camera;
     fc.hasNormal = s.hasNormal;
     fc.hasMotion = s.hasMotion;
+    m->lastFrameHasMotion = s.hasMotion;
     fc.rt = m->attached && m->rt && m->rt->Active() && m->cfg.lightingPass;
     if (m->cfg.lightingPass) {
         fc.lighting = &m->lighting;
@@ -2583,8 +2584,9 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
                             !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
                             LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
     static const int s_standaloneSims = GetPrivateProfileIntA("D3D12Bridge", "StandaloneSims", 0, "d3d11_proxy.ini");
+    static const int s_fluidSim = GetPrivateProfileIntA("D3D12Bridge", "FluidSim", 1, "d3d11_proxy.ini");
     const bool allowStandalone = (s_standaloneSims != 0);
-    const bool runFluid = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
+    const bool runFluid = (s_fluidSim != 0) && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
     const bool runRadiance = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid &&
                              m->radianceReady && m->radianceHost.ScreenGIReady();
     const bool runXpbd = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();

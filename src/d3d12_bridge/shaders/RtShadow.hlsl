@@ -526,8 +526,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             }
             float wsum = total, M = pick != ~0u ? 1.0f : 0.0f;
             if ((giFlags & GI_REUSE) != 0u && total > 0.0f) {
-                const float2 mvRawR = Motion.Load(ip);
-                const float2 mv = all(isfinite(mvRawR)) ? mvRawR : 0.0f.xx;
+                const float2 uvR = (px + 0.5f) * dims.zw;
+                const float2 mvRawR = ((flags.x & FLAG_HAS_MOTION) != 0u) ? Motion.Load(ip) : analyticCamMotionUv(uvR, p);
+                const float2 mv = all(isfinite(mvRawR)) ? clamp(mvRawR, -0.25f.xx, 0.25f.xx) : 0.0f.xx;
                 const float2 prev = px + mv * dims.xy;
                 const float angBase = stbnR2(px, frameIndex + 53.0f).x * 6.2831853f;
                 const uint restNeighbors = (rtTier <= 1u) ? 3u : (rtTier == 2u ? 4u : 5u);

@@ -24,6 +24,8 @@ struct LiveEngineConfig {
 
     // [Physics]
     bool  skeletonXpbdEnabled    = true;
+    bool  fbtExperimentalEnabled = false;   // Opt-in direct BSFlattenedBoneTree world rewrite (default false to keep Havok animations pure)
+    bool  ikLimbOverrideEnabled  = false;   // Opt-in procedural leg/arm Euler override (default false to preserve Havok limb poses)
     float xpbdWindScale          = 1.0f;    // [0.0 .. 3.0]
     bool  fovBreathEnabled       = true;
     float fovBreathScale         = 1.0f;    // [0.0 .. 2.5]

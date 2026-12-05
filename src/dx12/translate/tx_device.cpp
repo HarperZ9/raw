@@ -369,4 +369,19 @@ void SetWaterWaveState(ID3D11Device* device, float simTimeSec, float gravityMps2
     d->waterStateGen.fetch_add(1u, std::memory_order_release);
 }
 
+void SetWaterSimField(ID3D11Device* device, void* d3d12FieldBuffer, float originX, float originY, float spanU,
+                      float camX, float camY, float camZ)
+{
+    if (!device) return;
+    Device* d = Dev(device);
+    std::lock_guard<std::mutex> lk(d->waterFieldMtx);
+    auto& f = d->waterField;
+    f.buf = static_cast<ID3D12Resource*>(d3d12FieldBuffer);
+    const bool finite = std::isfinite(originX) && std::isfinite(originY) && std::isfinite(spanU) &&
+                        std::isfinite(camX) && std::isfinite(camY) && std::isfinite(camZ);
+    f.active = (f.buf != nullptr) && finite && spanU > 64.0f;
+    f.originX = originX; f.originY = originY; f.span = spanU;
+    f.cam[0] = camX; f.cam[1] = camY; f.cam[2] = camZ;
+}
+
 }  // namespace raw::tx

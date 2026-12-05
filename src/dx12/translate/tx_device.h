@@ -165,6 +165,16 @@ public:
     std::atomic<float>    waterSwellX{0.866f};
     std::atomic<float>    waterSwellY{0.500f};
     std::atomic<uint64_t> waterStateGen{1};
+    // Live shallow-water field for world-space water geometry displacement (SetWaterSimField).
+    struct WaterField {
+        ComPtr<ID3D12Resource> buf;
+        float originX = 0.0f, originY = 0.0f, span = 0.0f;
+        float cam[3] = {0.0f, 0.0f, 0.0f};
+        bool  active = false;
+    };
+    std::mutex waterFieldMtx;
+    WaterField waterField;
+    WaterField WaterFieldSnapshot() { std::lock_guard<std::mutex> lk(waterFieldMtx); return waterField; }
     const SubdivLayoutInfo* GetSubdivLayout(uint32_t layoutId);
     void DrainInfoQueue();
 

@@ -193,6 +193,9 @@ public:
     ID3D12Resource* FireVelocityResource() const { return m_fireVel[m_fireParity].Get(); }
     ID3D12Resource* WaterStateResource() const { return m_waterState[0].Get(); }
     ID3D12Resource* WaterNormalResource() const { return m_waterNormal.Get(); }
+    // The latest water state copied into a raw buffer (256x256 RGBA16F texels, row-major, 8 bytes each) for
+    // geometry passes that read it as a root SRV (TxSubdiv water displacement). Null before the first StepWater.
+    ID3D12Resource* WaterFieldBuffer() const { return m_waterFieldValid ? m_waterField.Get() : nullptr; }
 
     // Live world-space domain bounds & current tracked D3D12 resource states:
     FluidFireDomainInfo   GetFireDomainInfo() const { return m_fireDomain; }
@@ -244,6 +247,8 @@ private:
     // Water 2D solver (256x256 toroidal state + analytical normals)
     TrackedTex m_waterState[2];
     TrackedTex m_waterNormal;
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_waterField;
+    bool m_waterFieldValid = false;
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_waterRoot;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_psoWaterInject;

@@ -54,8 +54,34 @@ struct SubdivCB {
     float    waterSwellX;
     float    waterSwellY;
     float    waterPad;
+    float    worldRows[12];   // object -> camera-relative world (water field displacement)
+    float    fieldOriginX;
+    float    fieldOriginY;
+    float    fieldInvSpan;
+    float    fieldActive;
+    float    camAbsX;
+    float    camAbsY;
 };
-static_assert(sizeof(SubdivCB) == 96, "SubdivCB must be 24 DWORDs");
+static_assert(sizeof(SubdivCB) == 168, "SubdivCB must be 42 DWORDs");
+constexpr UINT kSubdivCbDwords = sizeof(SubdivCB) / 4u;
+
+void FillFieldCb(SubdivCB& cb, const SubdivBuildReq& req)
+{
+    const bool on = req.hasWaterWorld && req.fieldBuf && req.fieldSpan > 64.0f;
+    std::memcpy(cb.worldRows, req.waterWorld, sizeof cb.worldRows);
+    cb.fieldOriginX = req.fieldOrigin[0];
+    cb.fieldOriginY = req.fieldOrigin[1];
+    cb.fieldInvSpan = on ? 1.0f / req.fieldSpan : 0.0f;
+    cb.fieldActive = on ? 1.0f : 0.0f;
+    cb.camAbsX = req.camAbs[0];
+    cb.camAbsY = req.camAbs[1];
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS FieldVa(const SubdivBuildReq& req)
+{
+    // A root SRV must point at a live buffer even when the shader skips it: fall back to the input vertices.
+    return (req.hasWaterWorld && req.fieldBuf) ? req.fieldBuf->GetGPUVirtualAddress() : req.inVerts->GetGPUVirtualAddress();
+}
 
 bool CreateDefaultBuf(ID3D12Device* dev, uint64_t bytes, ComPtr<ID3D12Resource>& out)
 {
@@ -77,14 +103,15 @@ bool CreateDefaultBuf(ID3D12Device* dev, uint64_t bytes, ComPtr<ID3D12Resource>&
 bool SubdivCache::Init(ID3D12Device* dev)
 {
     if (!dev) return false;
-    D3D12_ROOT_PARAMETER rp[5]{};
+    D3D12_ROOT_PARAMETER rp[6]{};
     rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    rp[0].Constants = {0, 0, 24};
+    rp[0].Constants = {0, 0, kSubdivCbDwords};
     rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; rp[1].Descriptor = {0, 0};
     rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; rp[2].Descriptor = {1, 0};
     rp[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[3].Descriptor = {0, 0};
     rp[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV; rp[4].Descriptor = {1, 0};
-    D3D12_ROOT_SIGNATURE_DESC rsd{5, rp, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    rp[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV; rp[5].Descriptor = {2, 0};
+    D3D12_ROOT_SIGNATURE_DESC rsd{6, rp, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
     ComPtr<ID3DBlob> sig, err;
     if (FAILED(TxD3D12SerializeRootSignature(&rsd, &sig, &err)) ||
         FAILED(dev->CreateRootSignature(0, sig->GetBufferPointer(), sig->GetBufferSize(), IID_PPV_ARGS(&root_)))) {
@@ -267,15 +294,17 @@ std::shared_ptr<const SubdivEntry> SubdivCache::Build(ID3D12Device* dev, ID3D12G
     cb.waterBeaufort = req.waterBeaufort;
     cb.waterSwellX = req.waterSwellX;
     cb.waterSwellY = req.waterSwellY;
+    FillFieldCb(cb, req);
 
     // Newly created buffers start in COMMON and implicitly promote to UNORDERED_ACCESS on first compute write.
     cl->SetComputeRootSignature(root_.Get());
     cl->SetPipelineState(pso_.Get());
-    cl->SetComputeRoot32BitConstants(0, 24, &cb, 0);
+    cl->SetComputeRoot32BitConstants(0, kSubdivCbDwords, &cb, 0);
     cl->SetComputeRootShaderResourceView(1, req.inVerts->GetGPUVirtualAddress());
     cl->SetComputeRootShaderResourceView(2, req.inIdx->GetGPUVirtualAddress());
     cl->SetComputeRootUnorderedAccessView(3, entry->vbTr->res->GetGPUVirtualAddress());
     cl->SetComputeRootUnorderedAccessView(4, entry->ibTr->res->GetGPUVirtualAddress());
+    cl->SetComputeRootShaderResourceView(5, FieldVa(req));
     cl->Dispatch((triCount + 63u) / 64u, 1u, 1u);
 
     D3D12_RESOURCE_BARRIER b[2]{};
@@ -332,6 +361,7 @@ bool SubdivCache::UpdateWater(ID3D12GraphicsCommandList* cl, const SubdivEntry& 
     cb.waterBeaufort = req.waterBeaufort;
     cb.waterSwellX = req.waterSwellX;
     cb.waterSwellY = req.waterSwellY;
+    FillFieldCb(cb, req);
 
     D3D12_RESOURCE_BARRIER toUav{};
     toUav.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -342,11 +372,12 @@ bool SubdivCache::UpdateWater(ID3D12GraphicsCommandList* cl, const SubdivEntry& 
 
     cl->SetComputeRootSignature(root_.Get());
     cl->SetPipelineState(pso_.Get());
-    cl->SetComputeRoot32BitConstants(0, 24, &cb, 0);
+    cl->SetComputeRoot32BitConstants(0, kSubdivCbDwords, &cb, 0);
     cl->SetComputeRootShaderResourceView(1, req.inVerts->GetGPUVirtualAddress());
     cl->SetComputeRootShaderResourceView(2, req.inIdx->GetGPUVirtualAddress());
     cl->SetComputeRootUnorderedAccessView(3, entry.vbTr->res->GetGPUVirtualAddress());
     cl->SetComputeRootUnorderedAccessView(4, entry.vbTr->res->GetGPUVirtualAddress()); // unused in mode|4, valid UAV state
+    cl->SetComputeRootShaderResourceView(5, FieldVa(req));
     cl->Dispatch((triCount + 63u) / 64u, 1u, 1u);
 
     D3D12_RESOURCE_BARRIER toVb{};

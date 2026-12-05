@@ -221,7 +221,23 @@ void LoadLightingConfig(const std::string& ini)
         tm.headbobStr = f("HeadbobStr", tm.headbobStr); tm.lensStr = f("LensStr", tm.lensStr);
         tm.colorTempK = f("ColorTempK", tm.colorTempK); tm.oklabSat = f("OklabSat", tm.oklabSat);
         tm.shadowLift = f("ShadowLift", tm.shadowLift); tm.highlightKnee = f("HighlightKnee", tm.highlightKnee);
+        tm.aspectMode = std::clamp(int(i("AspectMode", tm.aspectMode)), 0, 7);
         Tonemap_Set(tm);
+        {
+            auto& sim = raw::ui::GetWorldSimTuning();
+            auto wsI = [&](const char* k, int d) { return int(GetPrivateProfileIntA("WorldSim", k, d, ini.c_str())); };
+            auto wsF = [&](const char* k, float d) { char b[64]{}; GetPrivateProfileStringA("WorldSim", k, "", b, sizeof b, ini.c_str()); return b[0] ? std::strtof(b, nullptr) : d; };
+            sim.highPolyBodies = wsI("HighPolyBodies", sim.highPolyBodies ? 1 : 0) != 0;
+            sim.nudityEnabled = wsI("NudityEnabled", sim.nudityEnabled ? 1 : 0) != 0;
+            sim.gaitStyleMode = std::clamp(wsI("GaitStyleMode", sim.gaitStyleMode), 0, 3);
+            sim.breastStiffness = std::clamp(wsF("BreastStiffness", sim.breastStiffness), 0.4f, 2.0f);
+            sim.gluteStiffness = std::clamp(wsF("GluteStiffness", sim.gluteStiffness), 0.4f, 2.0f);
+            sim.softBodyGravity = std::clamp(wsF("SoftBodyGravity", sim.softBodyGravity), 0.0f, 2.0f);
+            sim.particleElementMode = std::clamp(wsI("ParticleElementMode", sim.particleElementMode), 0, 8);
+            sim.windFlowFlora = wsI("WindFlowFlora", sim.windFlowFlora ? 1 : 0) != 0;
+            sim.destructionActive = wsI("DestructionActive", sim.destructionActive ? 1 : 0) != 0;
+            sim.havokHighFpsClamp = wsI("HavokHighFpsClamp", sim.havokHighFpsClamp ? 1 : 0) != 0;
+        }
         t.rawlss5 = i("Rawlss5", t.rawlss5 ? 1 : 0) != 0;
         t.dof = i("Dof", t.dof ? 1 : 0) != 0; t.dofMaxDist = f("DofMaxDist", t.dofMaxDist);
         t.dofRadius = f("DofRadius", t.dofRadius); t.dofOrbBoost = f("DofOrbBoost", t.dofOrbBoost);
@@ -388,6 +404,17 @@ bool LightingAtOpaque(ID3D11DeviceContext* real, ID3D11Resource* sceneHdr)
                 wBeauf = 0.25f;
             }
             raw::tx::SetWaterWaveState(pi->device, wTime, wGrav, wTide, wBeauf, wSx, wSy);
+            // The shallow-water field drives water geometry in world space (TxSubdiv) from the next water draw on.
+            static const int s_waterField = GetPrivateProfileIntA("RAW", "WaterFieldGeometry", 1, "d3d11_proxy.ini");
+            const auto& camF = SceneLights_Frame();
+            void* fieldBuf = nullptr;
+            float fx = 0.0f, fy = 0.0f, fspan = 0.0f;
+            if (s_waterField != 0 && camF.hasCamera && b && b->WaterField(&fieldBuf, &fx, &fy, &fspan)) {
+                raw::tx::SetWaterSimField(pi->device, fieldBuf, fx, fy, fspan,
+                                          camF.posAdjust[0], camF.posAdjust[1], camF.posAdjust[2]);
+            } else {
+                raw::tx::SetWaterSimField(pi->device, nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+            }
         }
     }
     b->SetRtDraws(SceneGeometry_Take());

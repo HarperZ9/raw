@@ -407,6 +407,9 @@ public:
     bool ExecuteWater(ID3D11Resource* sceneHdr, ID3D11Resource* layer, bool water, float sssWidth, float sssStrength);
     // Attached only: a copy of the game's depth as the opaque set leaves it (the bed under the water), for ExecuteWater.
     bool CaptureBedDepth(ID3D11Resource* depth);
+    // The live shallow-water field as a raw buffer (ID3D12Resource*) with its absolute world window, for raw::tx
+    // water geometry displacement. False before the solver's first step.
+    bool WaterField(void** outBuffer, float* originX, float* originY, float* spanU);
     bool CapturePreWater(ID3D11Resource* sceneHdr);   // attached only: the HDR colour before the water composite
     bool ReloadWater(const std::vector<uint8_t>& water, const std::vector<uint8_t>& sss, std::string& err);   // hot reload: RtWater.hlsl, Sss.hlsl
     bool ReloadRt(const std::vector<uint8_t>& shadow, const std::vector<uint8_t>& sky, std::string& err);   // hot reload

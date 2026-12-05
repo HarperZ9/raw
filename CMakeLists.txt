@@ -300,8 +300,15 @@ if(RAW_ENGINE_DIR)
     endif()
     # Optional next-gen DXC (1.9+ / SM 6.9 & SM 6.10): prefer official Microsoft DXC 1.9+ with retail-signed dxil.dll
     # before Vulkan SDK DXC, so emitted SM 6.9 DXIL 1.9 binaries execute live on retail D3D12 hardware without Dev Mode.
-    file(GLOB _RAW_MS_DXC19_DIRS "H:/dxc-1.9*/bin/x64" "H:/sources/catalogued/sdk-and-graphics/dxc-1.9*/bin/x64")
-    file(GLOB _RAW_MS_DXC110_DIRS "H:/dxc-1.10*/bin/x64" "H:/sources/catalogued/sdk-and-graphics/dxc-1.10*/bin/x64")
+    file(GLOB _RAW_MS_DXC110_DIRS
+        "H:/sources/catalogued/sdk-and-graphics/dxc-1.10.2611*/pkg/bin/x64"
+        "H:/sources/catalogued/sdk-and-graphics/dxc-1.10*/pkg/bin/x64"
+        "H:/sources/catalogued/sdk-and-graphics/dxc-1.10*/bin/x64"
+        "H:/dxc-1.10*/bin/x64")
+    file(GLOB _RAW_MS_DXC19_DIRS
+        "H:/sources/catalogued/sdk-and-graphics/dxc-1.10.2611*/pkg/bin/x64"
+        "H:/sources/catalogued/sdk-and-graphics/dxc-1.9*/bin/x64"
+        "H:/dxc-1.9*/bin/x64")
     file(GLOB _RAW_VK_DXC_DIRS "C:/VulkanSDK/*/Bin")
     find_program(RAW_DXC_NEXT dxc
         HINTS ${_RAW_MS_DXC19_DIRS} "$ENV{VULKAN_SDK}/Bin" ${_RAW_VK_DXC_DIRS}
@@ -413,6 +420,7 @@ set_target_properties(bridge_roundtrip PROPERTIES
 add_library(raw_dxbc STATIC
     src/core/dxbc/DxbcContainer.cpp
     src/core/dxbc/DxbcProgram.cpp
+    src/core/dxbc/DxbcCbufferMap.cpp
     src/core/dxbc/GBufferAnalyse.cpp
     src/core/dxbc/GBufferPatch.cpp)
 set_target_properties(raw_dxbc PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
@@ -423,7 +431,13 @@ set_target_properties(gbuffer_patch_check PROPERTIES CXX_STANDARD 20 CXX_STANDAR
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
 target_compile_definitions(gbuffer_patch_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(gbuffer_patch_check PRIVATE raw_dxbc d3d11 d3dcompiler)
-target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/GBufferComplete.cpp src/d3d11_proxy/GBufferVariants.cpp)
+add_executable(cbuffer_map_check tests/cbuffer_map/main.cpp)
+set_target_properties(cbuffer_map_check PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests)
+target_link_libraries(cbuffer_map_check PRIVATE raw_dxbc)
+target_sources(d3d11_proxy PRIVATE src/d3d11_proxy/GBufferComplete.cpp src/d3d11_proxy/GBufferVariants.cpp
+    src/d3d11_proxy/ShaderCbAtlas.cpp)
 target_link_libraries(d3d11_proxy PRIVATE raw_dxbc)
 
 # Stencil and 3D volumes across the bridge (BridgeShareMore.cpp).
@@ -1384,6 +1398,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/engine_rt/rt_atlas.cpp
         src/engine_rt/rt_passes.cpp
         src/engine_rt/rt_papyrus.cpp
+        src/engine_rt/rt_neural_decision_ai.cpp
         src/engine_rt/rt_sampler.cpp
         src/engine_rt/rt_vtime.cpp
         src/engine_rt/rt_peek.cpp
@@ -1407,6 +1422,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/engine_rt/rt_magic_physics.cpp
         src/engine_rt/rt_progression_economy.cpp
         src/engine_rt/rt_ai_packages.cpp
+        src/engine_rt/rt_neural_decision_ai.cpp
         src/engine_rt/rt_npc_behavior.cpp
         src/engine_rt/rt_crash_forensics.cpp
         src/engine_rt/rt_save_papyrus_guard.cpp
@@ -1504,6 +1520,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/engine_rt/rt_magic_physics.cpp
         src/engine_rt/rt_progression_economy.cpp
         src/engine_rt/rt_ai_packages.cpp
+        src/engine_rt/rt_neural_decision_ai.cpp
         src/engine_rt/rt_npc_behavior.cpp
         src/engine_rt/rt_crash_forensics.cpp
         src/engine_rt/rt_save_papyrus_guard.cpp
@@ -1578,6 +1595,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         src/assets/RawAssetScaffold.cpp
         src/pipeline/RawAssetValidator.cpp
         src/pipeline/RawForgePipeline.cpp
+        src/pipeline/RawSolverFlowGraph.cpp
         src/ui/RawInputEngine.cpp
         tests/test_flora_engine.cpp
         tests/test_weather_sim.cpp
@@ -1664,6 +1682,7 @@ if(RAW_ZYDIS_LIB AND RAW_ZYCORE_LIB)
         tools/raw_forge_cli.cpp
         src/pipeline/RawAssetValidator.cpp
         src/pipeline/RawForgePipeline.cpp
+        src/pipeline/RawSolverFlowGraph.cpp
         src/worldgen/RawTerrainGen.cpp
         src/worldgen/RawHydrologyGen.cpp
         src/worldgen/RawBiomeWorld.cpp

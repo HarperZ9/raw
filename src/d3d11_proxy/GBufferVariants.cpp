@@ -5,6 +5,7 @@
 #include "SceneGeometry.h"
 #include "SceneGeometryDetail.h"
 #include "SceneLights.h"
+#include "ShaderCbAtlas.h"
 #include "../dx12/translate/Translate.h"
 
 namespace SB::Proxy
@@ -240,7 +241,11 @@ void GBuffer_BeforeDraw(ID3D11DeviceContext* real)
     bool depthBlendFoliage = false;
     const DrawClassHint hint = ClassifyDrawHint(real, s.span, s.gamePs, &depthBlendFoliage);
     if (!s.dirty && hint == s.lastDrawHint) {
-        if (s.lastDrawWater) raw::tx::SetDrawWaterHint(real, true);
+        if (s.lastDrawWater) {
+            raw::tx::SetDrawWaterHint(real, true);
+            float wRows[12];
+            raw::tx::SetDrawWaterWorld(real, ShaderCbAtlas_DrawWorld(real, wRows) ? wRows : nullptr);
+        }
         if (s.lastDrawSkipSubdiv) raw::tx::SetDrawSkipSubdivHint(real, true);
         return;
     }
@@ -267,6 +272,11 @@ void GBuffer_BeforeDraw(ID3D11DeviceContext* real)
     s.lastDrawWater = isWater;
     s.lastDrawSkipSubdiv = skipSubdiv;
     raw::tx::SetDrawWaterHint(real, isWater);
+    if (isWater) {
+        // The water draw's object-to-world rows, read from its own vertex shader's decoded constant buffer layout.
+        float wRows[12];
+        raw::tx::SetDrawWaterWorld(real, ShaderCbAtlas_DrawWorld(real, wRows) ? wRows : nullptr);
+    }
     raw::tx::SetDrawSkipSubdivHint(real, skipSubdiv);
     const int blendMode = !v ? 2
         : (kind == raw::dxbc::ShaderKind::Water ? 3

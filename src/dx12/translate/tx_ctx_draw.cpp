@@ -312,6 +312,19 @@ std::shared_ptr<const SubdivEntry> Context::TrySubdivideDraw(UINT n, UINT start,
     key.epoch = dev_->subdivEpoch.load(std::memory_order_relaxed);
     key.isWater = isWater ? 1u : 0u;
 
+    // Water placed in the world: the field displaces each placed instance differently, so its absolute placement
+    // (camera-relative translation plus the absolute camera) keys its own cached mesh.
+    const Device::WaterField wf = isWater ? dev_->WaterFieldSnapshot() : Device::WaterField{};
+    const bool waterWorld = isWater && drawWaterWorldValid_ && wf.active;
+    if (waterWorld) {
+        const int32_t qx = int32_t(std::floor((drawWaterWorld_[3] + wf.cam[0]) * 0.125f));
+        const int32_t qy = int32_t(std::floor((drawWaterWorld_[7] + wf.cam[1]) * 0.125f));
+        const int32_t qz = int32_t(std::floor((drawWaterWorld_[11] + wf.cam[2]) * 0.125f));
+        uint32_t h = 2166136261u;
+        for (int32_t v : {qx, qy, qz}) { h ^= uint32_t(v); h *= 16777619u; }
+        key.pad = h | 1u;
+    }
+
     const uint64_t curFrame = dev_->frameSeq.load(std::memory_order_relaxed);
     const uint64_t waterGen = dev_->waterStateGen.load(std::memory_order_acquire);
     const TrackedRes* dsvRes = (s_.dsv && s_.dsv->core) ? s_.dsv->core->tr.get() : nullptr;
@@ -334,6 +347,16 @@ std::shared_ptr<const SubdivEntry> Context::TrySubdivideDraw(UINT n, UINT start,
         req.waterSwellX = dev_->waterSwellX.load(std::memory_order_relaxed);
         req.waterSwellY = dev_->waterSwellY.load(std::memory_order_relaxed);
         req.frameSeq = isWater ? waterGen : curFrame;
+        req.hasWaterWorld = waterWorld;
+        if (waterWorld) {
+            std::memcpy(req.waterWorld, drawWaterWorld_, sizeof req.waterWorld);
+            req.fieldBuf = wf.buf.Get();
+            req.fieldOrigin[0] = wf.originX;
+            req.fieldOrigin[1] = wf.originY;
+            req.fieldSpan = wf.span;
+            req.camAbs[0] = wf.cam[0];
+            req.camAbs[1] = wf.cam[1];
+        }
     };
 
     if (auto hit = dev_->subdiv.Find(key)) {

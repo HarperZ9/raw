@@ -115,6 +115,15 @@ void SetWaterWaveState(ID3D11Device* device, float simTimeSec, float gravityMps2
                        float beaufort, float swellDirX, float swellDirY);
 // Marks whether the next DrawIndexed on this raw::tx context is a Water surface draw (triggers 1->16/1->4 live 3D wave displacement).
 void SetDrawWaterHint(ID3D11DeviceContext* context, bool isWater);
+// The next water draw's object-to-world rows (3 x float4, camera-relative), decoded from its own vertex shader's
+// constant buffer (ShaderCbAtlas). Null clears it. With rows and a water field, TxSubdiv displaces the water mesh
+// by the shallow-water simulation in world space.
+void SetDrawWaterWorld(ID3D11DeviceContext* context, const float* rows12);
+// The live shallow-water field for geometry displacement: a 256x256 RGBA16F state copied into a raw buffer
+// (R = height in world units), its absolute world origin and span, and the absolute camera position the frame's
+// camera-relative matrices are measured from. A null buffer disables field displacement.
+void SetWaterSimField(ID3D11Device* device, void* d3d12FieldBuffer, float originX, float originY, float spanU,
+                      float camX, float camY, float camZ);
 // Marks whether the next DrawIndexed must skip TxSubdiv (structurally excludes Landscape & DistantLod terrain chunks).
 void SetDrawSkipSubdivHint(ID3D11DeviceContext* context, bool skip);
 

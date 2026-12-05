@@ -11,6 +11,7 @@
 #include "DepthIntercept.h"
 #include "ProxyAPI.h"
 #include "ProxyLog.h"
+#include "ShaderCbAtlas.h"
 
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
@@ -445,6 +446,7 @@ HRESULT STDMETHODCALLTYPE WrappedDevice::CreateVertexShader(
     HRESULT hr = m_real->CreateVertexShader(pShaderBytecode, BytecodeLength, pClassLinkage, ppVertexShader);
     if (SUCCEEDED(hr) && ppVertexShader && *ppVertexShader) {
         ShaderManager::Get().OnVertexShaderCreated(pShaderBytecode, BytecodeLength, *ppVertexShader);
+        ShaderCbAtlas_OnVertexShader(*ppVertexShader, pShaderBytecode, BytecodeLength);
     }
     return hr;
 }
@@ -462,6 +464,7 @@ HRESULT STDMETHODCALLTYPE WrappedDevice::CreatePixelShader(
     if (SUCCEEDED(hr) && ppPixelShader && *ppPixelShader) {
         ShaderManager::Get().OnPixelShaderCreated(pShaderBytecode, BytecodeLength, *ppPixelShader);
         GBuffer_OnPixelShaderCreated(*ppPixelShader, pShaderBytecode, BytecodeLength);
+        ShaderCbAtlas_OnPixelShader(*ppPixelShader, pShaderBytecode, BytecodeLength);
         SceneGeometry_OnPixelShader(*ppPixelShader, pShaderBytecode, BytecodeLength);
         MaterialPipeline::Get().OnPixelShaderCreated(
             m_real, pShaderBytecode, BytecodeLength, *ppPixelShader);

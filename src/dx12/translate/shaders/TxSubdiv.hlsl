@@ -30,12 +30,80 @@ cbuffer SubdivCB : register(b0) {
     float waterSwellX;   // unit primary swell direction X
     float waterSwellY;   // unit primary swell direction Y
     float waterPad;
+    // Shallow-water field displacement in world space (water draws whose world matrix was decoded):
+    float4 worldRow0;    // object -> camera-relative world, row 0
+    float4 worldRow1;
+    float4 worldRow2;
+    float fieldOriginX;  // absolute world XY of the field window's min corner
+    float fieldOriginY;
+    float fieldInvSpan;  // 1 / window span (world units)
+    float fieldActive;   // > 0.5 when the field and world rows are valid
+    float camAbsX;       // absolute camera XY the world rows are relative to
+    float camAbsY;
 };
 
 ByteAddressBuffer   InVerts  : register(t0);
 ByteAddressBuffer   InIdx    : register(t1);
+ByteAddressBuffer   WaterField : register(t2);   // 256x256 RGBA16F texels, 8 bytes each, row-major (R = height)
 RWByteAddressBuffer OutVerts : register(u0);
 RWByteAddressBuffer OutIdx   : register(u1);
+
+static const uint kFieldRes = 256u;
+
+float fieldTexelHeight(int2 t) {
+    const uint2 w = uint2(t) & (kFieldRes - 1u);
+    const uint lo = WaterField.Load((w.y * kFieldRes + w.x) * 8u);
+    const float h = f16tof32(lo & 0xFFFFu);
+    return (h == h && abs(h) < 1.0e4f) ? h : 0.0f;
+}
+
+// Bilinear height at an absolute world XY, using the solver's own toroidal mapping (texel = frac(world / span)).
+float fieldHeight(float2 absXY) {
+    const float2 t = frac(absXY * fieldInvSpan) * float(kFieldRes) - 0.5f;
+    const float2 fl = floor(t);
+    const float2 f = t - fl;
+    const int2 i = int2(fl);
+    const float h00 = fieldTexelHeight(i);
+    const float h10 = fieldTexelHeight(i + int2(1, 0));
+    const float h01 = fieldTexelHeight(i + int2(0, 1));
+    const float h11 = fieldTexelHeight(i + int2(1, 1));
+    return lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
+}
+
+// Inverse of the world matrix's 3x3 part (adjugate / determinant); identity when degenerate.
+float3x3 inverse3x3(float3x3 m) {
+    const float3 c0 = cross(m[1], m[2]);
+    const float3 c1 = cross(m[2], m[0]);
+    const float3 c2 = cross(m[0], m[1]);
+    const float det = dot(m[0], c0);
+    if (abs(det) < 1.0e-8f) return float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+    return transpose(float3x3(c0, c1, c2)) / det;
+}
+
+// Adds the simulated water height (world Z) to an object-space water vertex. Returns the world-space slope normal.
+float3 safeNormWorld(float3 v) {
+    const float l2 = dot(v, v);
+    return l2 > 1.0e-10f ? v * rsqrt(l2) : float3(0.0f, 0.0f, 1.0f);
+}
+float3 applyFieldDisplacement(inout float3 pObj) {
+    if (fieldActive < 0.5f) return float3(0.0f, 0.0f, 1.0f);
+    const float4 p4 = float4(pObj, 1.0f);
+    const float3 wRel = float3(dot(worldRow0, p4), dot(worldRow1, p4), dot(worldRow2, p4));
+    const float2 absXY = wRel.xy + float2(camAbsX, camAbsY);
+    const float2 win = (absXY - float2(fieldOriginX, fieldOriginY)) * fieldInvSpan;
+    const float2 edge = min(win, 1.0f - win);
+    const float fade = smoothstep(0.02f, 0.12f, min(edge.x, edge.y));
+    if (fade <= 0.0f) return float3(0.0f, 0.0f, 1.0f);
+    const float cell = 1.0f / (fieldInvSpan * float(kFieldRes));
+    const float h  = fieldHeight(absXY);
+    const float hx = fieldHeight(absXY + float2(cell, 0.0f));
+    const float hy = fieldHeight(absXY + float2(0.0f, cell));
+    const float lift = clamp(h, -24.0f, 24.0f) * fade;
+    const float3x3 R = float3x3(worldRow0.xyz, worldRow1.xyz, worldRow2.xyz);
+    pObj += mul(inverse3x3(R), float3(0.0f, 0.0f, lift));
+    const float2 slope = float2(hx - h, hy - h) / cell * fade;
+    return safeNormWorld(float3(-slope.x, -slope.y, 1.0f));
+}
 
 uint loadIndex(uint i) {
     if (idxIs32Bit != 0u) {
@@ -259,6 +327,13 @@ void writeWaterGridVertex(uint dstByte, uint b0, float4 p0, float4 p1, float4 p2
     float pW = w0 * p0.w + w1 * p1.w + w2 * p2.w;
     float3 pWave, nWave;
     evalPhysicalWaterVertex(pInterp, pWave, nWave);
+    // The shallow-water simulation moves the surface in world space (inland and coastal alike):
+    const float3 nField = applyFieldDisplacement(pWave);
+    if (fieldActive > 0.5f) {
+        const float3x3 R = float3x3(worldRow0.xyz, worldRow1.xyz, worldRow2.xyz);
+        const float3 nFieldObj = safeNorm(mul(transpose(R), nField));
+        nWave = safeNorm(float3(nWave.xy + nFieldObj.xy, nWave.z * nFieldObj.z));
+    }
     storeAttr4(dstByte, posOffFmt, float4(pWave, pW), false);
     if ((normOffFmt >> 16u) != 0u) {
         storeAttr4(dstByte, normOffFmt, float4(nWave, 1.0f), true);

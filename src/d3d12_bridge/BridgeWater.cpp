@@ -10,6 +10,21 @@
 namespace raw::bridge
 {
 
+bool D3D12Bridge::WaterField(void** outBuffer, float* originX, float* originY, float* spanU)
+{
+    if (!outBuffer || !originX || !originY || !spanU) return false;
+    *outBuffer = nullptr;
+    if (!m->ready || !m->fluidReady || !m->fluidSim.Ready()) return false;
+    ID3D12Resource* buf = m->fluidSim.WaterFieldBuffer();
+    const FluidWaterDomainInfo d = m->fluidSim.GetWaterDomainInfo();
+    if (!buf || !d.active || d.worldSpanU <= 64.0f) return false;
+    *outBuffer = buf;
+    *originX = d.originXY[0];
+    *originY = d.originXY[1];
+    *spanU = d.worldSpanU;
+    return true;
+}
+
 bool D3D12Bridge::CaptureBedDepth(ID3D11Resource* depth)
 {
     if (!m->ready || !m->attached || !depth) return false;

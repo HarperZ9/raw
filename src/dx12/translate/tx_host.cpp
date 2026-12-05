@@ -72,6 +72,11 @@ void SetDrawWaterHint(ID3D11DeviceContext* c, bool isWater)
     if (IsLayerContext(c)) Ctx(c)->SetDrawWaterHint(isWater);
 }
 
+void SetDrawWaterWorld(ID3D11DeviceContext* c, const float* rows12)
+{
+    if (IsLayerContext(c)) Ctx(c)->SetDrawWaterWorld(rows12);
+}
+
 void SetDrawSkipSubdivHint(ID3D11DeviceContext* c, bool skip)
 {
     if (IsLayerContext(c)) Ctx(c)->SetDrawSkipSubdivHint(skip);

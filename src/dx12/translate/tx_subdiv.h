@@ -41,11 +41,11 @@ struct SubdivKey {
     uint32_t ibFmt = 0;
     uint32_t epoch = 0;
     uint32_t isWater = 0;
-    uint32_t pad = 0;
+    uint32_t pad = 0;   // water: hash of the draw's absolute world placement (one cached mesh per placed instance)
     bool operator==(const SubdivKey& o) const {
         return vbTr == o.vbTr && ibTr == o.ibTr && vbOffset == o.vbOffset && ibOffset == o.ibOffset &&
                startIndex == o.startIndex && indexCount == o.indexCount && baseVertex == o.baseVertex &&
-               stride == o.stride && ibFmt == o.ibFmt && epoch == o.epoch && isWater == o.isWater;
+               stride == o.stride && ibFmt == o.ibFmt && epoch == o.epoch && isWater == o.isWater && pad == o.pad;
     }
 };
 static_assert(sizeof(SubdivKey) == 56, "SubdivKey must have zero implicit padding for HashBytes");
@@ -89,6 +89,13 @@ struct SubdivBuildReq {
     float                       waterSwellX = 0.866f;
     float                       waterSwellY = 0.500f;
     uint64_t                    frameSeq = 0;
+    // World-space shallow-water field displacement (water draws with a decoded world matrix):
+    bool                        hasWaterWorld = false;
+    float                       waterWorld[12] = {};   // object -> camera-relative world rows
+    ID3D12Resource*             fieldBuf = nullptr;    // 256x256 RGBA16F state as a raw buffer (R = height)
+    float                       fieldOrigin[2] = {};   // absolute world XY of the field window's min corner
+    float                       fieldSpan = 0.0f;      // window span in world units
+    float                       camAbs[2] = {};        // absolute camera XY the world rows are relative to
 };
 
 class SubdivCache {

@@ -256,10 +256,17 @@ private:
     std::vector<Segment*> freeSegs_;           // reused: no allocation per segment
   public:
     void FrameRuns() { RunBreak("Present"); runIndex_ = 0; }   // the swap chain, at every Present
-    void SetDrawWaterHint(bool isWater) { drawWaterHint_ = isWater; }
+    void SetDrawWaterHint(bool isWater) { drawWaterHint_ = isWater; if (!isWater) drawWaterWorldValid_ = false; }
+    void SetDrawWaterWorld(const float* r)
+    {
+        drawWaterWorldValid_ = (r != nullptr);
+        if (r) for (int i = 0; i < 12; ++i) drawWaterWorld_[i] = r[i];
+    }
     void SetDrawSkipSubdivHint(bool skip) { drawSkipSubdivHint_ = skip; }
   private:
     bool drawWaterHint_ = false;
+    bool drawWaterWorldValid_ = false;
+    float drawWaterWorld_[12] = {};
     bool drawSkipSubdivHint_ = false;
     Segment* seg_ = nullptr;                   // being recorded
     bool stale_ = false;                       // the open list's D3D12 state is not the shadow's (segments ran)

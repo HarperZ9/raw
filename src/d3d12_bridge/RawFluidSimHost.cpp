@@ -302,6 +302,25 @@ bool RawFluidSimHost::InitWithBlobs(ID3D12Device* dev, const FluidShaderBlobs& b
     }
     m_waterNormal.state = D3D12_RESOURCE_STATE_COMMON;
 
+    // Raw buffer copy of the water state for geometry passes (256 x 256 x 8 bytes, 2048-byte rows: 256-aligned).
+    {
+        D3D12_HEAP_PROPERTIES hp{};
+        hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        rd.Width = uint64_t(kWaterGridRes) * kWaterGridRes * 8u;
+        rd.Height = 1;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                IID_PPV_ARGS(&m_waterField)))) {
+            m_waterField.Reset();   // geometry displacement stays off; the solver itself is unaffected
+        }
+        m_waterFieldValid = false;
+    }
+
     // 3) Create Fire Compute Root Signature: b0 (CBV), t0..t3 (SRV table), u0..u3 (UAV table), s0 (LinearClamp)
     {
         D3D12_DESCRIPTOR_RANGE srvRange{};
@@ -1005,6 +1024,23 @@ void RawFluidSimHost::StepWater(ID3D12GraphicsCommandList* cmd, const FluidWater
 
     // Leave WaterState and WaterNormal in NON_PIXEL_SHADER_RESOURCE so RtWater (Direct or Async Compute) binds with 0 barrier hazards
     Transition(cmd, m_waterNormal, kCsSrv);
+
+    // Copy the new state into the raw field buffer for TxSubdiv water geometry displacement.
+    if (m_waterField) {
+        Transition(cmd, m_waterState[0], D3D12_RESOURCE_STATE_COPY_SOURCE);
+        D3D12_TEXTURE_COPY_LOCATION src{};
+        src.pResource = m_waterState[0].Get();
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.SubresourceIndex = 0;
+        D3D12_TEXTURE_COPY_LOCATION dst{};
+        dst.pResource = m_waterField.Get();
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Offset = 0;
+        dst.PlacedFootprint.Footprint = {DXGI_FORMAT_R16G16B16A16_FLOAT, kWaterGridRes, kWaterGridRes, 1u, kWaterGridRes * 8u};
+        cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);   // buffer promotes COMMON -> COPY_DEST implicitly
+        Transition(cmd, m_waterState[0], kCsSrv);
+        m_waterFieldValid = true;
+    }
 
     if (m_tsHeap && m_tsReadback) {
         cmd->EndQuery(m_tsHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, ringIdx * 4u + 3u);

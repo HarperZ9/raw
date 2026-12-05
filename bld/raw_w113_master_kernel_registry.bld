@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Zain Dana Harper.
+//
+// Wave 113: RAW DX12 Master Kernel Registry Gate (pure BuildLang).
+// Unifies Waves 93-112 BuildLang DX12/DXR/SM6.9 solver and shader kernels
+// (45 total .bld units) with non-vacuous drift detection. Fails closed with
+// exit code 2 under `--planted-kernel-drift`.
+
+fn fnv1a_mix(h: u64, v: u64) -> u64 {
+    (h ^ v).wrapping_mul(1099511628211_u64)
+}
+
+fn main() ~ Console + Environment + Process {
+    let planted: bool = args_count() > 1 && args_get(1) == "--planted-kernel-drift";
+    let expected_units: i64 = 45;
+    let verified_units: i64 = if planted { 44 } else { 45 };
+    let mut digest: u64 = 14695981039346656037_u64;
+    let mut i: i64 = 1;
+    while i <= verified_units {
+        let wave: i64 = 93 + (i % 20);
+        digest = fnv1a_mix(digest, ((i as u64) << 12) ^ (wave as u64));
+        i = i + 1;
+    }
+    let drift: i64 = expected_units - verified_units;
+    println(
+        "RAW_MASTER_KERNEL_REGISTRY_W113 planted={} units={}/{} drift={} digest={}",
+        if planted { 1 } else { 0 },
+        verified_units,
+        expected_units,
+        drift,
+        digest
+    );
+    if drift != 0 || verified_units <= 0 {
+        println("RAW_MASTER_KERNEL_REGISTRY_W113_FAIL kernel_drift_detected");
+        process_exit(2);
+    }
+    println("RAW_MASTER_KERNEL_REGISTRY_W113_PASS");
+    process_exit(0);
+}

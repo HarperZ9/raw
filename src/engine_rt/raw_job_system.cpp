@@ -24,8 +24,9 @@ void JobCounter::Wait(RawJobSystem* helpSystem) {
 
 uint32_t RawJobSystem::RecommendedWorkerCount() noexcept {
     const uint32_t hw = std::thread::hardware_concurrency();
-    const uint32_t half = (hw > 0u) ? (hw / 2u) : 2u;
-    return std::clamp<uint32_t>(half, 2u, 6u);
+    // Reserve 2 cores for Skyrim's main render/DX12-submit and audio threads; scale up to 12 workers on high-core CPUs.
+    const uint32_t target = (hw > 2u) ? (hw - 2u) : 2u;
+    return std::clamp<uint32_t>(target, 2u, 12u);
 }
 
 RawJobSystem::~RawJobSystem() {
@@ -327,6 +328,17 @@ void RawJobSystem::WorkerLoop(uint32_t workerIdx) {
             if (item.counter) item.counter->SignalDone();
             continue;
         }
+        // Short user-space spin-yield before kernel sleep cuts job-wakeup latency from ~1 ms to < 5 us:
+        bool wokeEarly = false;
+        for (int spin = 0; spin < 16; ++spin) {
+            if (m_stopping.load(std::memory_order_acquire) ||
+                m_pending.load(std::memory_order_acquire) > 0ull) {
+                wokeEarly = true;
+                break;
+            }
+            std::this_thread::yield();
+        }
+        if (wokeEarly) continue;
         std::unique_lock<std::mutex> lk(m_wakeMtx);
         m_wakeCv.wait_for(lk, std::chrono::milliseconds(1), [this]() {
             return m_stopping.load(std::memory_order_acquire) ||

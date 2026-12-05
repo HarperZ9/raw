@@ -325,21 +325,32 @@ void water(uint3 id : SV_DispatchThreadID) {
                 planeZ = livePlaneRelZ;
             } else {
                 const int2 limP = int2(dims.xy) - 1;
-                float zAcc = p.z; float wAcc = 1.0f;
-                const int2 offs[4] = {int2(8, 0), int2(-8, 0), int2(0, 8), int2(0, -8)};
-                [unroll] for (int oi = 0; oi < 4; ++oi) {
+                float zAcc = p.z * 2.0f; float wAcc = 2.0f;
+                static const int2 offs[8] = {
+                    int2(2, 0), int2(-2, 0), int2(0, 2), int2(0, -2),
+                    int2(5, 3), int2(-5, -3), int2(3, -5), int2(-3, 5)
+                };
+                [unroll] for (int oi = 0; oi < 8; ++oi) {
                     const int2 qPx = clamp(ip.xy + offs[oi], int2(0, 0), limP);
                     const float4 Ln = Layer.Load(int3(qPx, 0));
                     if (Ln.a > 1.5f && Ln.x < 1.0f) {
                         const float zn = worldAt(float2(qPx), Ln.x).z;
-                        if (abs(zn - p.z) < 42.0f) { zAcc += zn; wAcc += 1.0f; }
+                        const float dz = abs(zn - p.z);
+                        if (dz < 18.0f) {
+                            const float wZ = 1.0f - saturate(dz / 18.0f);
+                            zAcc += zn * wZ;
+                            wAcc += wZ;
+                        }
                     }
                 }
                 planeZ = zAcc / wAcc;
             }
-            const float tPlane = (rayDir.z < -1.0e-4f) ? clamp((planeZ - eyePos.z) / rayDir.z, 1.0f, 48000.0f) : length(p);
-            const float3 pSmooth = (rayDir.z < -1.0e-4f && abs(tPlane - length(p)) < max(length(p) * 0.18f, 64.0f))
-                                 ? (eyePos + rayDir * tPlane) : p;
+            const float pLen = length(p);
+            const float tPlane = (rayDir.z < -1.0e-4f) ? clamp((planeZ - eyePos.z) / rayDir.z, 1.0f, 48000.0f) : pLen;
+            const float smoothBlend = (rayDir.z < -1.0e-4f)
+                ? (1.0f - smoothstep(max(pLen * 0.10f, 32.0f), max(pLen * 0.22f, 72.0f), abs(tPlane - pLen)))
+                : 0.0f;
+            const float3 pSmooth = lerp(p, eyePos + rayDir * tPlane, smoothBlend);
             p = pSmooth;
             const float3 v = normalize(eyePos - p);
             const float3 wpW = camPosW.xyz + pSmooth;
@@ -511,10 +522,9 @@ void water(uint3 id : SV_DispatchThreadID) {
                     bowHit = max(bowHit, simFoamLive * 0.45f);
                 }
             }
-            // Wave 96 Grazing-Angle Capillary Ripple Anti-Aliasing (Nyquist pixel-footprint normal variance filter):
-            // Prevents distant/mid-range river ripples from aliasing into noisy shimmering salt-and-pepper sparkle
-            // while keeping near-field SWE wakes, caustics, and Snell refraction crisp and physically liquid!
-            const float wFootU = max(length(ddx(wpW.xy)), length(ddy(wpW.xy)));
+            // Divergence-free analytical pixel-footprint Nyquist normal filter (replaces compute-quad ddx/ddy
+            // which read uninitialized helper lanes across shoreline edges and caused horizontal scanline striping):
+            const float wFootU = wDist * (1.25f / max(dims.y, 1.0f));
             const float rippleAa = saturate((wFootU - 0.85f) / 14.0f) * 0.62f;
             if (rippleAa > 0.01f) {
                 n = normalize(lerp(n, float3(0.0f, 0.0f, 1.0f), rippleAa));

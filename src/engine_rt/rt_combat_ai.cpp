@@ -104,6 +104,27 @@ std::vector<TacticalOrder> CoordinateSquadTactics(const float targetPos[3],
         }
         orders[entry.idx] = ord;
     }
+
+    // Anti-clustering lateral repulsion pass (surpasses CPR spacing so melee flankers never stack or clip):
+    constexpr float kMinAgentSep = 88.0f;
+    constexpr float kMinAgentSep2 = kMinAgentSep * kMinAgentSep;
+    for (size_t i = 0; i < orders.size(); ++i) {
+        for (size_t j = i + 1; j < orders.size(); ++j) {
+            const float dx = orders[j].desiredPos[0] - orders[i].desiredPos[0];
+            const float dy = orders[j].desiredPos[1] - orders[i].desiredPos[1];
+            const float d2 = dx * dx + dy * dy;
+            if (d2 < kMinAgentSep2) {
+                const float d = std::sqrt(std::max(d2, 1.0e-4f));
+                const float push = (kMinAgentSep - d) * 0.5f;
+                const float nx = (d > 1.0e-2f) ? (dx / d) : rx;
+                const float ny = (d > 1.0e-2f) ? (dy / d) : ry;
+                orders[i].desiredPos[0] -= nx * push;
+                orders[i].desiredPos[1] -= ny * push;
+                orders[j].desiredPos[0] += nx * push;
+                orders[j].desiredPos[1] += ny * push;
+            }
+        }
+    }
     return orders;
 }
 
@@ -152,12 +173,15 @@ HitResolution ResolveCombatHit(CombatActorState& defender, CombatActorState& att
         return res;
     }
 
-    // 2. Precision Timed Parry (within parryWindowMs of raising guard)
+    // 2. Precision Timed Parry (within parryWindowMs of raising guard):
+    // Refunds 25% max stamina, negates all chip damage, and opens a 1.40s riposte stagger window.
     const float parryWindowSec = std::clamp(parryWindowMs, 60.0f, 350.0f) * 0.001f;
     if (!hit.isUnblockable && defender.blockHeld && defender.blockElapsedSec <= parryWindowSec && defender.staggerSec <= 0.0f) {
         res.perfectParry = true;
         res.attackerStagger = true;
         res.hitStopMs = hitStopBaseMs * 1.35f;
+        defender.stamina = std::min(defender.staminaMax, defender.stamina + defender.staminaMax * 0.25f);
+        defender.poiseCurrent = std::min(defender.poiseMax, defender.poiseCurrent + defender.poiseMax * 0.20f);
         attacker.poiseCurrent = 0.0f;
         attacker.staggerSec = 1.40f;
         attacker.hitStopSec = res.hitStopMs * 0.001f;
@@ -165,7 +189,7 @@ HitResolution ResolveCombatHit(CombatActorState& defender, CombatActorState& att
         return res;
     }
 
-    // 3. Standard Guard Block (absorbs 80% HP damage at stamina + reduced poise cost)
+    // 3. Standard Guard Block (absorbs 80% HP damage at stamina + reduced poise cost; low stamina triggers guard break)
     if (!hit.isUnblockable && defender.blockHeld && defender.stamina > 5.0f && defender.staggerSec <= 0.0f) {
         res.blocked = true;
         res.appliedHpDamage = hit.hpDamage * 0.20f;
@@ -174,7 +198,7 @@ HitResolution ResolveCombatHit(CombatActorState& defender, CombatActorState& att
         defender.poiseCurrent = std::max(0.0f, defender.poiseCurrent - hit.poiseDamage * 0.40f);
         defender.poiseRegenDelay = 2.0f;
         res.hitStopMs = hitStopBaseMs * 0.65f;
-        if (defender.poiseCurrent <= 0.0f || defender.stamina <= 0.0f) {
+        if (defender.poiseCurrent <= 0.0f || defender.stamina <= defender.staminaMax * 0.08f) {
             res.defenderStagger = true;
             defender.staggerSec = 1.15f;
         }

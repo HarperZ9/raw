@@ -87,7 +87,8 @@ float2 rawRebirthTriplanarUv(float3 worldM, float3 N, out float3 triW) {
     const float3 an = abs(N);
     triW = pow(max(an, 1.0e-4f), 4.0f);
     triW /= max(triW.x + triW.y + triW.z, 1.0e-5f);
-    return (triW.z >= triW.x && triW.z >= triW.y) ? worldM.xy : ((triW.x >= triW.y) ? worldM.yz : worldM.xz);
+    // Wave 93 Anti-Striping Fix: Smooth triplanar coordinate blend eliminates 45-degree slope seams
+    return worldM.xy * triW.z + worldM.yz * triW.x + worldM.xz * triW.y;
 }
 
 // Bug A & Bug B Fix: Strict material classification so warm dungeon stone, off-white Bannered Mare limewash plaster,
@@ -134,12 +135,13 @@ float rawRebirthEvalClassHeight(uint classId, float3 worldM, float3 N, float2 pD
         return saturate(0.55f * flow + 0.45f * sheen);
     }
     if (classId == kRawClass14_TimberWood || classId == kRawClass14_TreeTrunkBark) {
-        const float along  = (abs(N.z) > 0.65f) ? worldM.x : worldM.z;
-        const float across = (abs(N.z) > 0.65f) ? worldM.y : (abs(N.x) > abs(N.y) ? worldM.y : worldM.x);
-        const float warp = (rawRebirthValue2D(float2(across * 1.3f, along * 0.35f)) - 0.5f) * 0.16f;
-        const float fA = rawRebirthValue2D(float2((across + warp) * 18.0f, along * 1.1f));
-        const float fB = rawRebirthValue2D(float2((across + warp) * 36.0f, along * 2.1f));
-        return saturate(0.58f * fA + 0.42f * fB);
+        // Wave 93 Anti-Striping Fix: Organic hex-rotated knotty wood grain (eliminates parallel plank striping)
+        const float macroHex = rawRebirthHexStochasticNoise(pDom * 0.95f + float2(worldM.z * 0.17f, 2.3f));
+        const float2 pWarped = pDom + float2(macroHex - 0.5f, rawRebirthValue2D(pDom * 1.4f + 4.1f) - 0.5f) * 0.42f;
+        const float2 pGrain  = float2(pWarped.x * 5.8f, pWarped.y * 1.9f);
+        const float fA = rawRebirthHexStochasticNoise(pGrain);
+        const float fB = rawRebirthValue2D(pWarped * 11.5f + float2(macroHex * 1.7f, 0.9f));
+        return saturate(0.46f * macroHex + 0.34f * fA + 0.20f * fB);
     }
     if (classId == kRawClass14_Snowpack) {
         const float drift = rawRebirthHexStochasticNoise(pDom * 0.72f);
@@ -147,14 +149,16 @@ float rawRebirthEvalClassHeight(uint classId, float3 worldM, float3 N, float2 pD
         return saturate(0.68f * drift + 0.32f * powder);
     }
     if (classId == kRawClass14_RockCliffBoulder) {
-        // Smooth C2 geological strata & granite grain (ZERO Voronoi conchoidal black boulder pits!)
+        // Wave 93 Anti-Striping Fix: Aperiodic domain-warped geological fractures (ZERO horizontal sin(z) stripes!)
         const float macro = rawRebirthHexStochasticNoise(pDom * 0.78f);
-        const float strata = 0.5f + 0.5f * sin(worldM.z * 2.1f + (macro - 0.5f) * 3.2f);
-        const float grit = rawRebirthValue2D(pDom * 13.5f + worldM.z * 4.5f);
-        return saturate(0.44f * macro + 0.28f * strata + 0.28f * grit);
+        const float warpZ = (rawRebirthHexStochasticNoise(pDom * 0.36f + float2(3.7f, 1.9f)) - 0.5f) * 2.4f;
+        const float strata = rawRebirthHexStochasticNoise(float2(pDom.x * 0.52f + warpZ * 0.35f, worldM.z * 0.55f + warpZ));
+        const float grit = rawRebirthValue2D(pDom * 11.5f + float2(worldM.z * 2.3f, macro * 3.1f));
+        return saturate(0.44f * macro + 0.30f * strata + 0.26f * grit);
     }
     if (classId == kRawClass14_ForgedMetalArmor) {
-        return saturate(0.60f * rawRebirthValue2D(float2(pDom.x * 5.0f, pDom.y * 18.0f)) + 0.40f * rawRebirthValue2D(pDom * 7.5f));
+        const float brushed = rawRebirthHexStochasticNoise(pDom * 4.2f);
+        return saturate(0.58f * brushed + 0.42f * rawRebirthValue2D(pDom * 8.5f + 1.7f));
     }
     const float stoneMacro = rawRebirthHexStochasticNoise(pDom * 1.15f);
     const float chisel = rawRebirthValue2D(pDom * 9.5f + float2(stoneMacro * 0.8f, 2.7f));
@@ -191,37 +195,74 @@ float3 rawRebirthApplyTotalMaterialOverhaul(
         : lerp(float3(0.95f, 0.97f, 1.00f), float3(1.05f, 1.02f, 0.96f), macroHex);
     float3 res = col * lerp(1.0f.xxx, mineralTint * (1.0f + (macroHex - 0.5f) * 0.22f), macroFade * macroAmp);
 
+    // Wave 96 Nyquist Pixel-Footprint Band-Limiting (computed in uniform control flow for zero gradient warnings):
+    const float pxFootM = max(length(ddx(worldM)), length(ddy(worldM)));
+    const float nyqMatDamp = rcp(1.0f + pxFootM * pxFootM * 36.0f);
+
     if (isFol || lodTier <= 1u) { return res; }
 
     const float detailFade = (1.0f - smoothstep(isInt ? 10.0f : 7.5f, isInt ? 22.0f : 14.0f, distM)) * interiorMask;
     if (detailFade <= 1.0e-3f) { return res; }
 
-    // Tier 3 (<7.5m): exact world finite-difference bevel; Tier 2 (7.5..12m): fast 1-tap screen-derivative bevel (3x fewer evaluations!)
+    // Divergence-free world finite-difference bevel for both Tier 3 and Tier 2 (eliminates mid-range quad ddx/ddy striping):
     const float h0 = rawRebirthEvalClassHeight(classId, worldM, N, pDom);
-    float dHx = 0.0f, dHy = 0.0f;
-    if (lodTier >= 3u) {
-        const float eps = 0.032f;
-        const float hx = rawRebirthEvalClassHeight(classId, worldM + float3(eps, 0.0f, 0.0f), N, pDom + float2(eps, 0.0f));
-        const float hy = rawRebirthEvalClassHeight(classId, worldM + float3(0.0f, eps, 0.0f), N, pDom + float2(0.0f, eps));
-        dHx = clamp((h0 - hx) * 5.2f, -0.85f, 0.85f);
-        dHy = clamp((h0 - hy) * 5.2f, -0.85f, 0.85f);
-    } else {
-        dHx = clamp(-ddx(h0) * 3.5f, -0.65f, 0.65f);
-        dHy = clamp(-ddy(h0) * 3.5f, -0.65f, 0.65f);
-    }
+    const float eps = max(lodTier >= 3u ? 0.032f : 0.064f, pxFootM * 0.75f);
+    const float hx = rawRebirthEvalClassHeight(classId, worldM + float3(eps, 0.0f, 0.0f), N, pDom + float2(eps, 0.0f));
+    const float hy = rawRebirthEvalClassHeight(classId, worldM + float3(0.0f, eps, 0.0f), N, pDom + float2(0.0f, eps));
+    const float bevelGain = (lodTier >= 3u) ? 4.4f : 2.8f;
+    const float bevelCap  = (lodTier >= 3u) ? 0.72f : 0.50f;
+    const float dHx = clamp((h0 - hx) * bevelGain, -bevelCap, bevelCap) * nyqMatDamp;
+    const float dHy = clamp((h0 - hy) * bevelGain, -bevelCap, bevelCap) * nyqMatDamp;
     const float3 gradW = (abs(N.z) > 0.65f) ? float3(dHx, dHy, 0.0f)
                        : ((abs(N.x) > abs(N.y)) ? float3(0.0f, dHx, dHy) : float3(dHx, 0.0f, dHy));
-    const float slopeGain = (classId == kRawClass14_Snowpack) ? 0.28f : (isTimber ? 0.42f : 0.56f);
+    const float slopeGain = (classId == kRawClass14_Snowpack) ? 0.24f : (isTimber ? 0.34f : 0.44f);
     const float3 nPert = normalize(N + gradW * (slopeGain * detailFade));
     outN = nPert;
 
     const float3 keyDir = isInt ? normalize(float3(0.32f, 0.28f, 0.90f)) : normalize(sunDir);
-    const float bevelRatio = clamp(max(dot(nPert, keyDir), 0.14f) / max(dot(N, keyDir), 0.22f), 0.84f, 1.20f);
+    const float bevelRatio = clamp(max(dot(nPert, keyDir), 0.14f) / max(dot(N, keyDir), 0.22f), 0.86f, 1.16f);
     const float lum0 = dot(res, float3(0.2126f, 0.7152f, 0.0722f));
     const float darkSafe = smoothstep(0.03f, 0.10f, lum0);
-    const float grainHi = (h0 - 0.5f) * ((classId == kRawClass14_Snowpack) ? 0.12f : (isTimber ? 0.16f : 0.30f));
-    const float reliefMul = clamp(lerp(1.0f, bevelRatio * (1.0f + grainHi), detailFade * 0.62f * darkSafe), 0.86f, 1.18f);
+    const float grainHi = (h0 - 0.5f) * ((classId == kRawClass14_Snowpack) ? 0.10f : (isTimber ? 0.13f : 0.22f)) * nyqMatDamp;
+    const float reliefMul = clamp(lerp(1.0f, bevelRatio * (1.0f + grainHi), detailFade * 0.56f * darkSafe), 0.88f, 1.15f);
     res *= reliefMul;
+
+    // Wave 94 MK SSDM+ (@ymt3d surpass): Zero-extra-triangle 4-step micro-relief height-march contact self-shadow
+    // along tangent-projected key light direction on Tier-3 near-field geology, masonry, cobbles & timber.
+    if (lodTier >= 3u && !isIce && detailFade > 0.15f) {
+        const float2 lTang = (abs(N.z) > 0.65f) ? keyDir.xy
+                           : ((abs(N.x) > abs(N.y)) ? keyDir.yz : keyDir.xz);
+        const float lTangLen = length(lTang);
+        const float2 lStep = (lTangLen > 1.0e-3f) ? (lTang / lTangLen) * 0.042f : float2(0.032f, 0.024f);
+        float maxOcc = 0.0f;
+        [unroll] for (int si = 1; si <= 4; ++si) {
+            const float2 pS = pDom + lStep * float(si);
+            const float hS = rawRebirthEvalClassHeight(classId, worldM, N, pS);
+            maxOcc = max(maxOcc, hS - h0 - float(si) * 0.0625f);
+        }
+        const float grazingW = 1.0f - saturate(dot(N, keyDir));
+        const float ssdmSh = clamp(1.0f - maxOcc * 0.54f * (0.50f + 0.50f * grazingW) * detailFade * darkSafe * nyqMatDamp, 0.68f, 1.0f);
+        res *= ssdmSh;
+    }
+
+    // Wave 94 + Wave 96 RockStone (@koguGameDev surpass): Nyquist-filtered granite mica facets & warm calcite edge SSS.
+    if (classId == kRawClass14_RockCliffBoulder || classId == kRawClass14_NordicStoneMasonry) {
+        const float ndlRock = saturate(dot(nPert, keyDir));
+        const float ndvRock = saturate(dot(nPert, viewDir));
+        const float fresRock = pow(1.0f - ndvRock, 3.2f);
+        const bool isPaleLimestone = (alb.r > 0.30f && alb.g > 0.28f && alb.b > 0.22f);
+        if (isPaleLimestone) {
+            // Warm limestone grazing calcite edge pseudo-SSS (soft subsurface warmth on sharp sunlit rock edges)
+            const float limeSss = fresRock * (0.50f + 0.50f * ndlRock) * detailFade * darkSafe;
+            res += sunCol * float3(0.095f, 0.078f, 0.052f) * (limeSss * 0.42f);
+        } else if (nyqMatDamp > 0.15f) {
+            // Granite quartz/mica micro-crystal facet glint strictly Nyquist-damped at distance to prevent noisy speckle!
+            const float3 hVec = normalize(keyDir + viewDir);
+            const float crystalCell = rawRebirthValue2D(pDom * 26.0f + float2(worldM.z * 11.3f, h0 * 5.7f));
+            const float micaSpec = smoothstep(0.86f, 0.99f, crystalCell) * pow(saturate(dot(nPert, hVec)), 28.0f);
+            res += sunCol * (micaSpec * ndlRock * detailFade * darkSafe * nyqMatDamp * 0.22f);
+        }
+    }
 
     if (isIce) {
         const float fresIce = pow(saturate(1.0f - abs(dot(nPert, viewDir))), 3.4f);

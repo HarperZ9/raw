@@ -154,7 +154,16 @@ void RawAnimGraph::AdvanceStateTransitions(float dt) {
 }
 
 void RawAnimGraph::BlendSample(const RawAnimSample& target, float dt) {
-    const float a = 1.0f - std::exp(-dt * 24.0f);
+    // State-aware inertialized blend rates: snappy 38/s into parry/dodge cancel, weighty 14/s recovery to idle poise.
+    float rate = 14.0f;
+    if (m_state == CombatAnimState::MeleeParry || m_state == CombatAnimState::DodgeCancel) {
+        rate = 38.0f;
+    } else if (m_state == CombatAnimState::RiposteSlash) {
+        rate = 28.0f;
+    } else if (m_state == CombatAnimState::DirectionalPoise) {
+        rate = 18.0f;
+    }
+    const float a = 1.0f - std::exp(-dt * rate);
     m_smoothSample.pelvisDz         += (target.pelvisDz - m_smoothSample.pelvisDz) * a;
     m_smoothSample.spinePitchRad    += (target.spinePitchRad - m_smoothSample.spinePitchRad) * a;
     m_smoothSample.spineYawRad      += (target.spineYawRad - m_smoothSample.spineYawRad) * a;
@@ -163,7 +172,7 @@ void RawAnimGraph::BlendSample(const RawAnimSample& target, float dt) {
     m_smoothSample.leftArmPitchRad  += (target.leftArmPitchRad - m_smoothSample.leftArmPitchRad) * a;
     m_smoothSample.stanceKneeRad    += (target.stanceKneeRad - m_smoothSample.stanceKneeRad) * a;
     const Quat4 qs = DampQuat({m_smoothSample.spineQuat[0], m_smoothSample.spineQuat[1], m_smoothSample.spineQuat[2], m_smoothSample.spineQuat[3]},
-                              {target.spineQuat[0], target.spineQuat[1], target.spineQuat[2], target.spineQuat[3]}, 24.0f, dt);
+                              {target.spineQuat[0], target.spineQuat[1], target.spineQuat[2], target.spineQuat[3]}, rate, dt);
     m_smoothSample.spineQuat[0] = qs.x; m_smoothSample.spineQuat[1] = qs.y;
     m_smoothSample.spineQuat[2] = qs.z; m_smoothSample.spineQuat[3] = qs.w;
 }

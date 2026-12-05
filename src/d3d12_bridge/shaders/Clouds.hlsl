@@ -82,7 +82,15 @@ float cloudDensityVol(float3 pa, bool detail) {
     const float2 curl2 = detail ? (cloudCurl2D(wUv * 2.85f + curl1 * 0.55f, tMorph * 1.15f) * 0.06f) : 0.0f.xx;
     const float2 curlW = clamp(curl1 + curl2, -0.22f.xx, 0.22f.xx);
     const float wCov = rawCloudConvectiveField(pa.xy + curlW * 12000.0f, simTimeV);
-    const float wConv = saturate(cNoise(float3(wUv * 1.55f + 19.3f + curlW * 0.5f, 5.1f + tMorph * 0.5f)) * 0.72f + stormType * 0.45f);
+    // Wave 94 Orographic Terrain-Lift Cloud Lensing (@Alex_ADEdge surpass):
+    // Windward mountain-ridge uplift (Throat of the World / Velothi / Druadach massif) condenses lenticular caps
+    // while leeward downwind slopes carve realistic rain-shadow clearings.
+    const float2 oroP = pa.xy / 58000.0f;
+    const float oroH0 = cNoise(float3(oroP, 2.3f));
+    const float oroH1 = cNoise(float3(oroP + wUnit * 0.14f, 2.3f));
+    const float oroSlope = clamp((oroH1 - oroH0) * 6.5f, -1.0f, 1.0f);
+    const float oroLift = clamp(1.0f + oroSlope * (0.28f + stormType * 0.14f), 0.68f, 1.36f);
+    const float wConv = saturate(cNoise(float3(wUv * 1.55f + 19.3f + curlW * 0.5f, 5.1f + tMorph * 0.5f)) * 0.72f + stormType * 0.45f + max(oroSlope, 0.0f) * 0.18f);
     const float topCap = lerp(0.46f, 0.97f, wConv);
     // Flat Lifting Condensation Level (LCL) base (0..0.062) + billowing convective thermal towers + cumulonimbus anvil spread:
     const float baseGrad = smoothstep(0.0f, 0.062f, h);
@@ -99,12 +107,15 @@ float cloudDensityVol(float3 pa, bool detail) {
     const float4 vol0 = sampleCloudVol(baseUvw);
     const float lowWorley = vol0.g * 0.625f + vol0.b * 0.25f + vol0.a * 0.125f;
     const float baseShape = cRemap(vol0.r, -(1.0f - lowWorley) * 0.62f, 1.0f, 0.0f, 1.0f);
-    const float localCov = saturate(cover * lerp(0.40f, 1.32f, smoothstep(0.24f, 0.78f, wCov)));
+    const float localCov = saturate(cover * lerp(0.40f, 1.32f, smoothstep(0.24f, 0.78f, wCov)) * oroLift);
     const float thresh = lerp(0.62f, lerp(0.40f, 0.32f, stormType), localCov);
     float dens = saturate((baseShape * hGrad - thresh) / max(1.0f - thresh, 0.20f));
     dens *= lerp(0.70f, 1.68f, smoothstep(0.035f, 0.38f, h));
     if (detail && dens > 0.002f) {
-        const float3 detUvw = float3((sheared.x + wind.x * 0.25f) / 5200.0f, (sheared.y + wind.y * 0.25f) / 5200.0f, (alt - clouds.y) / 4800.0f + tEvo * 0.22f);
+        // Rotate detail UV by 37 deg (cos=0.7986, sin=0.6018) so 64^3 detail volume never aligns with base tile grid:
+        const float2 dPos = float2(sheared.x + wind.x * 0.25f, sheared.y + wind.y * 0.25f);
+        const float2 dRot = float2(dPos.x * 0.7986f - dPos.y * 0.6018f, dPos.x * 0.6018f + dPos.y * 0.7986f);
+        const float3 detUvw = float3(dRot.x / 5200.0f, dRot.y / 5200.0f, (alt - clouds.y) / 4800.0f + tEvo * 0.22f);
         const float4 volD = sampleCloudVol(detUvw);
         const float hiWorley = volD.g * 0.625f + volD.b * 0.25f + volD.a * 0.125f;
         const float detailMod = lerp(hiWorley, 1.0f - hiWorley, saturate(h * 1.45f));
@@ -132,7 +143,7 @@ float3 sanitizeCloud3(float3 c) {
     if (!all(isfinite(c))) { return 0.0f.xxx; }
     c = max(c, 0.0f.xxx);
     const float cLumShoulder = max(c.r, max(c.g, c.b));
-    if (cLumShoulder > 2.2f) { c *= (2.2f + (cLumShoulder - 2.2f) / (1.0f + (cLumShoulder - 2.2f) * 0.85f)) / cLumShoulder; }
+    if (cLumShoulder > 1.45f) { c *= (1.45f + (cLumShoulder - 1.45f) / (1.0f + (cLumShoulder - 1.45f) * 1.15f)) / cLumShoulder; }
     return all(isfinite(c)) ? clamp(c, 0.0f.xxx, 64.0f.xxx) : 0.0f.xxx;
 }
 float4 sanitizeCloud4(float4 c) {
@@ -394,8 +405,15 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float3 moonRimCol = dualMoon.moonTintRGB * float3(0.56f, 0.62f, 0.84f) * moonPhaseGain;
             const float3 moonRim = moonRimCol * (nightW * (hg(cosT, 0.76f) * 0.62f + 0.08f * pow(max(h, 1.0e-5f), 1.25f)) * moonEdge);
             const float3 townUnderGlow = nightSkyglow * ((1.0f - h) * (1.0f - h) * exp(-min(t / 95000.0f, 24.0f)));
+            // Wave 93 Wegener-Bergeron-Findeisen (WBF) Upper-Turret Ice Glaciation & Distant Weather Anvil Scattering:
+            // Upper cold convective crowns (h > 0.60) glaciate into crystalline ice phases with crisp crisp-silver
+            // forward scatter & subtle sunlit anvil rim illumination across distant horizon storm walls!
+            const float wbfIceFrac = smoothstep(0.58f, 0.96f, h) * saturate(0.35f + stormW * 0.65f + weather.z * 0.50f);
+            const float3 wbfIceTint = lerp(1.0f.xxx, float3(1.06f, 1.08f, 1.14f), wbfIceFrac * (1.0f - lowSun * 0.60f));
+            const float distAnvilRim = smoothstep(70000.0f, 240000.0f, t) * wbfIceFrac * exp(-min(odS * 0.55f, 18.0f)) * pow(saturate(cosT * 0.5f + 0.5f), 2.2f);
+            const float3 wbfAnvilGlow = whiteSun * (distAnvilRim * (1.0f - nightW * 0.82f) * 0.32f);
             // Crisp sunlit cumulus crowns (0.40x) against deep convective LCL bellies (kills muddy brown-grey flat clouds!):
-            const float3 rawLum = whiteSun * (multiScat * lerp(0.68f, powder, 0.88f) * 4.0f * PI * 0.40f * upperDeckOcc) + coolBase + underLit + moonRim + townUnderGlow + stormFlash;
+            const float3 rawLum = whiteSun * wbfIceTint * (multiScat * lerp(0.68f, powder, 0.88f) * 4.0f * PI * 0.40f * upperDeckOcc) + coolBase + underLit + moonRim + townUnderGlow + stormFlash + wbfAnvilGlow;
             const float3 lum = select(rawLum > 1.25f.xxx, 1.25f.xxx + 1.15f * (1.0f.xxx - exp(-min(max(rawLum - 1.25f.xxx, 0.0f.xxx) / 1.15f, 40.0f.xxx))), rawLum);
             const float ext = dens * (sigma * 1.15f);
             const float stepT = exp(-min(ext * dtStep, 40.0f));

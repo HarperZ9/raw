@@ -365,14 +365,14 @@ float4 main(In i) : SV_Target {
     const float2 lum = float2(isFiniteF32(lumRaw.x) ? max(lumRaw.x, 1.0e-5f) : 0.18f, isFiniteF32(lumRaw.y) ? max(lumRaw.y, 1.0e-5f) : 0.18f);
     const float avg = max(lum.x, 1.0e-5f);
     hdr = sanitizeHdr3(hdr);
-    // True Full-Frame Temporally-Smoothed Eye Adaptation (100% driven by Skyrim's full-screen Lum texture t2):
-    // Eliminates 4-pixel liveMeter strobe flicker and caps interior gain (0.62..1.18) so ice caves/exits stay balanced.
+    // Wave 93: Refined Physical Eye Adaptation & Sun/Window Highlight Control
+    // Smooth logarithmic exposure response prevents sudden sun/snow blowout while keeping interiors readable.
     const float metered = clamp(avg, max(RA.z, 1.0e-5f), max(RA.w, max(RA.z, 1.0e-4f)));
     const float evDiff = clamp(log2(max(metered / max(RC.y, 0.05f), 1.0e-4f)), -12.0f, 12.0f);
-    const float eyeShare = evDiff > 0.0f ? max(RC.x, 0.72f) : (RC.z > 0.0f ? max(RC.z, 0.45f) : 0.45f);
+    const float eyeShare = evDiff > 0.0f ? max(RC.x, 0.78f) : (RC.z > 0.0f ? max(RC.z, 0.42f) : 0.42f);
     const bool isIntExp = (RX.w > 0.0f && RX.w < 0.99f);
-    const float eyeComp = isIntExp ? clamp(exp2(-evDiff * eyeShare * 0.52f), 0.62f, 1.18f)
-                                   : clamp(exp2(-evDiff * eyeShare * 0.85f), 0.42f, 1.45f);
+    const float eyeComp = isIntExp ? clamp(exp2(-evDiff * eyeShare * 0.50f), 0.60f, 1.08f)
+                                   : clamp(exp2(-evDiff * eyeShare * 0.92f), 0.22f, 1.24f);
     const float camera = (RB.y / max(RC.y, 0.05f)) * eyeComp;
     // RX.w: the interior factor the proxy sets per frame (ToneX5 in a cell with no sun cascades, else 1).
     const float exposureRaw = (RA.x < 0.5f ? lum.y / avg : camera * (RX.w > 0.0f ? RX.w : 1.0f)) * exp2(clamp(RA.y, -12.0f, 12.0f));
@@ -413,12 +413,12 @@ float4 main(In i) : SV_Target {
         // Wave 55: Physically-grounded Scotopic Purkinje Rod-Vision Night Shift BEFORE AgX tone-mapping:
         // Strictly < 0.018 linear (zero effect on sunlit daytime, torchlit faces, or bright highlights!).
         xIn = applyScotopicPurkinje(xIn, lSurr, avg);
-        // Preserve full 16-stop HDR headroom for AgX/ACES2 (soft safety rolloff only above 3.2 linear,
-        // and crisp dark contrast with ultra-clean 0.00035 toe floor instead of milky 0.0025 black lift!):
+        // Preserve wide HDR headroom while compressing extreme sky/sun peaks smoothly so clouds and snow never clip flat white:
         const float lPost = max(dot(xIn, W), 1.0e-5f);
-        const float rollKnee = max(RC.w * 0.75f, 3.20f);
+        const float rollKnee = min(max(RC.w * 0.65f, 2.15f), 2.55f);
         if (lPost > rollKnee) {
-            const float softL = rollKnee + (lPost - rollKnee) / (1.0f + (lPost - rollKnee) * 0.08f);
+            const float ex = lPost - rollKnee;
+            const float softL = rollKnee + ex / (1.0f + ex * 0.24f);
             xIn *= (softL / lPost);
         }
         xIn = max(xIn, 0.0f.xxx) + (0.00035f / (1.0f + lPost * 32.0f));
@@ -817,9 +817,38 @@ float4 main(In i) : SV_Target {
         const float moveAtten = 1.0f - saturate(RO.w * 0.08f) * 0.55f;
         c.rgb = saturate(c.rgb + halide * (0.0095f * clamp(RP.z, 0.0f, 2.0f) * response * moveAtten));
     }
-    // Layer 8 (bit 7): Cinematic 2.35:1 anamorphic letterbox borders.
-    if ((ovMask & 128u) != 0u) {
-        if (i.uv.y < 0.115f || i.uv.y > 0.885f) { c.rgb = 0.0f.xxx; }
+    // Wave 93: Virtual Camera Aspect Ratio Optical Gate (bits 16..18 of ovMask, ZERO physical monitor resolution change!)
+    // Modes: 0=Native (16:9), 1=4:3 Classic TV (1.333), 2=Academy 35mm (1.37), 3=IMAX 70mm (1.43),
+    //        4=European Widescreen (1.66), 5=Theatrical Flat (1.85), 6=CinemaScope Anamorphic (2.39), 7=Ultra Panavision 70 (2.76).
+    const uint aspectMode = (ovMask >> 16u) & 7u;
+    if (aspectMode > 0u || (ovMask & 128u) != 0u) {
+        float rtW, rtH;
+        Scene.GetDimensions(rtW, rtH);
+        const float monitorAr = max(rtW, 1.0f) / max(rtH, 1.0f);
+        float targetAr = monitorAr;
+        if (aspectMode == 1u)      targetAr = 4.0f / 3.0f;
+        else if (aspectMode == 2u) targetAr = 1.37f;
+        else if (aspectMode == 3u) targetAr = 1.43f;
+        else if (aspectMode == 4u) targetAr = 1.66f;
+        else if (aspectMode == 5u) targetAr = 1.85f;
+        else if (aspectMode == 6u) targetAr = 2.39f;
+        else if (aspectMode == 7u) targetAr = 2.76f;
+        else if ((ovMask & 128u) != 0u) targetAr = 2.35f;
+
+        const float2 halfExt = (targetAr < monitorAr - 0.005f)
+            ? float2(0.5f * (targetAr / monitorAr), 0.5f)
+            : ((targetAr > monitorAr + 0.005f) ? float2(0.5f, 0.5f * (monitorAr / targetAr)) : float2(0.5f, 0.5f));
+
+        // Subtle optical projector gate feather (1.5px) + gentle film-gate corner rounding on classic TV/cinema ratios
+        const float2 gatePx = float2(1.5f / max(rtW, 1.0f), 1.5f / max(rtH, 1.0f));
+        const float cornerR = (aspectMode >= 1u && aspectMode <= 3u) ? 0.012f : 0.003f;
+        const float2 pGate = abs(i.uv - 0.5f.xx) - (halfExt - cornerR.xx);
+        const float gateSdf = length(max(pGate, 0.0f.xx)) + min(max(pGate.x, pGate.y), 0.0f) - cornerR;
+        const float gateMask = 1.0f - smoothstep(-max(gatePx.x, gatePx.y), max(gatePx.x, gatePx.y), gateSdf);
+        // Aspect-matched subtle gate edge optical falloff inside the active film frame
+        const float2 gateNorm = (i.uv - 0.5f.xx) / max(halfExt, 0.05f.xx);
+        const float gateVig = lerp(1.0f, saturate(1.0f - dot(gateNorm, gateNorm) * 0.14f), 0.35f);
+        c.rgb *= gateMask * gateVig;
     }
     // Zero-Banding Triangular-PDF Interleaved Gradient Noise (TPDF IGN) coordinates (vendor-invariant, zero sin() drift):
     const float2 dPos = floor(i.pos.xy) + (5.588238f * RO.z).xx;

@@ -66,8 +66,8 @@ float3 evalPlanckFlameRGB(float tempK)
     const float  maxCh = max(chromaRaw.x, max(chromaRaw.y, chromaRaw.z));
     const float3 chroma = chromaRaw / max(maxCh, 1.0e-6f);
 
-    const float emberGate = smoothstep(1100.0f, 1450.0f, T) * 0.22f;
-    const float coreGate  = smoothstep(1260.0f, 1850.0f, T);
+    const float emberGate = smoothstep(1280.0f, 1560.0f, T) * 0.10f;
+    const float coreGate  = smoothstep(1380.0f, 1920.0f, T);
     const float gate = max(emberGate, coreGate);
     const float tNorm = T / 1800.0f;
     const float t4 = (tNorm * tNorm) * (tNorm * tNorm);
@@ -249,10 +249,10 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float3 pAbs = rayOriginAbs + rayDir * t;
         const float3 uvw = (pAbs - boxMin) * domainInvSpanW.xyz;
 
-        // Smooth 3D box-edge fade + crisp 16u contact feather (eliminates candle/horn edge halo artifacting)
+        // Smooth 3D box-edge fade + tight 8u contact feather so flames never bleed over foreground fences or candle edges
         const float3 edgeD = min(uvw, 1.0f.xxx - uvw);
-        const float contactDepth = isSkyPixel ? 1.0f : smoothstep(0.0f, 16.0f, max(sceneDist - t, 0.0f));
-        const float edgeFade = smoothstep(0.0f, 0.14f, min(edgeD.x, min(edgeD.y, edgeD.z))) * contactDepth;
+        const float contactDepth = isSkyPixel ? 1.0f : smoothstep(0.0f, 8.0f, max(sceneDist - t, 0.0f));
+        const float edgeFade = smoothstep(0.0f, 0.16f, min(edgeD.x, min(edgeD.y, edgeD.z))) * contactDepth;
         if (edgeFade <= 1.0e-4f) {
             continue;
         }
@@ -279,16 +279,16 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
             continue;
         }
 
-        // 1. Planck blackbody turbulent flame-tongue core emission (1100K..2800K+, crisp turbulent edge erosion, zero sky fringe)
+        // 1. Planck blackbody turbulent flame-tongue core emission (1280K..2800K+, sharp turbulent edge erosion, zero blurry voxel blob)
         float3 flameEmit = float3(0.0f, 0.0f, 0.0f);
-        if (tempK >= 1100.0f) {
+        if (tempK >= 1280.0f) {
             const float tongueNoise = fireCompTongueDetail(pAbs, camPosW.w);
-            const float coreHeat = isSkyPixel ? smoothstep(1260.0f, 1780.0f, tempK) : smoothstep(1100.0f, 1740.0f, tempK);
-            const float tongueAlpha = lerp(smoothstep(0.28f, 0.72f, tongueNoise + burn * 0.58f), 1.0f, smoothstep(1880.0f, 2450.0f, tempK));
+            const float coreHeat = isSkyPixel ? smoothstep(1420.0f, 1920.0f, tempK) : smoothstep(1280.0f, 1860.0f, tempK);
+            const float tongueAlpha = lerp(smoothstep(0.44f, 0.78f, tongueNoise + burn * 0.36f), 1.0f, smoothstep(2050.0f, 2600.0f, tempK));
             const float skyGuard = isSkyPixel
-                ? (smoothstep(1340.0f, 1780.0f, tempK) * (1.0f - smoothstep(650.0f, 1150.0f, t)))
+                ? (smoothstep(1460.0f, 1920.0f, tempK) * (1.0f - smoothstep(420.0f, 820.0f, t)))
                 : 1.0f;
-            const float flameWeight = edgeFade * coreHeat * tongueAlpha * skyGuard * (0.48f + 0.52f * saturate(burn * 1.6f + coreHeat));
+            const float flameWeight = edgeFade * coreHeat * tongueAlpha * skyGuard * (0.42f + 0.58f * saturate(burn * 1.4f + coreHeat));
             flameEmit = evalPlanckFlameRGB(tempK) * flameWeight;
         }
 

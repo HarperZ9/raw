@@ -509,34 +509,37 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
     LightingFluidInputs fi{};
     LightingPassFluidInputs(pass.get(), &fi);
 
-    // 1. Build 64^3 3D Eulerian Navier-Stokes Fire/Smoke params from verified warm lights + live wind:
+    // 1. Build 64^3 3D Eulerian Navier-Stokes Fire/Smoke params locked to a quantized world-space grid:
     FluidFireParams fp{};
-    fp.cellSize = 4.0f; // 64 * 4 = 256u domain cube
+    fp.cellSize = 6.5f; // 64 * 6.5 = 416u (~6m) world-locked domain covering full hearths, forges & nearby candles
     fp.dt = dtSec;
     fp.timeSec = fi.simTimeSec;
-    fp.windVelW[0] = isInterior ? 0.0f : std::clamp(fi.windXY[0] * 0.12f, -36.0f, 36.0f);
-    fp.windVelW[1] = isInterior ? 0.0f : std::clamp(fi.windXY[1] * 0.12f, -36.0f, 36.0f);
+    fp.windVelW[0] = isInterior ? 0.0f : std::clamp(fi.windXY[0] * 0.14f, -42.0f, 42.0f);
+    fp.windVelW[1] = isInterior ? 0.0f : std::clamp(fi.windXY[1] * 0.14f, -42.0f, 42.0f);
     fp.windVelW[2] = 0.0f;
     fp.ambientTempK = std::clamp(fi.ambientTempC + 273.15f, 220.0f, 330.0f);
     fp.enableCeiling = isInterior;
-    fp.jacobiIterations = 8u;
+    fp.vorticityEps = 3.20f;
+    fp.buoyancyAlpha = 0.075f;
+    fp.jacobiIterations = 12u;
 
-    // Anchor domain around closest strictly-verified warm fire emitter within 1400u (falls back to camera pos):
+    // Anchor domain around closest verified warm fire/candle emitter within 1600u, quantized to 64u world grid
+    // so camera movement NEVER drags or teleports the 3D Navier-Stokes grid:
     float anchorW[3] = {lighting.posAdjust[0], lighting.posAdjust[1], lighting.posAdjust[2]};
-    float bestFireD2 = 1400.0f * 1400.0f;
+    float bestFireD2 = 1600.0f * 1600.0f;
     float minEmitterZ = lighting.posAdjust[2] - 110.0f;
     uint32_t emitCount = 0u;
     for (uint32_t i = 0; i < lighting.lightCount && emitCount < 16u; ++i) {
         const SceneLight& l = lighting.lights[i];
-        // Strict hearth/forge/torch chromaticity & radius gate:
-        // Rejects wide neutral room-fill lights (> 460u or weak chroma) and grounds emitters onto the fuel bed!
-        if (l.colour[0] > l.colour[1] * 1.32f && l.colour[0] > l.colour[2] * 2.40f &&
-            l.colour[0] > 0.50f && l.radius >= 50.0f && l.radius <= 460.0f) {
+        // Include candles/lanterns (radius >= 24u) as well as hearths, forges & braziers (<= 460u):
+        if (l.colour[0] > l.colour[1] * 1.28f && l.colour[0] > l.colour[2] * 2.15f &&
+            l.colour[0] > 0.35f && l.radius >= 24.0f && l.radius <= 460.0f) {
             const float wx = lighting.posAdjust[0] + l.position[0];
             const float wy = lighting.posAdjust[1] + l.position[1];
             const float wz = lighting.posAdjust[2] + l.position[2];
             const float d2 = l.position[0] * l.position[0] + l.position[1] * l.position[1] + l.position[2] * l.position[2];
-            const float emitZ = wz - (isInterior ? 32.0f : 42.0f);
+            const bool isSmallCandle = (l.radius < 110.0f);
+            const float emitZ = wz - (isSmallCandle ? 6.0f : (isInterior ? 26.0f : 34.0f));
             if (d2 < bestFireD2) {
                 bestFireD2 = d2;
                 anchorW[0] = wx; anchorW[1] = wy; anchorW[2] = emitZ;
@@ -546,20 +549,23 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
             em.posW[0] = wx;
             em.posW[1] = wy;
             em.posW[2] = emitZ;
-            em.radius = std::clamp(l.radius * 0.045f, 4.0f, 14.0f);
-            em.ignitionTempK = std::clamp(1950.0f + l.colour[0] * 850.0f, 1950.0f, 3200.0f);
-            em.fuelRate = isInterior ? 1.65f : 2.15f;
-            em.jetSpeed = isInterior ? 26.0f : 32.0f;
-            em.curlStrength = 16.0f;
+            em.radius = isSmallCandle ? std::clamp(l.radius * 0.032f, 2.2f, 4.5f)
+                                      : std::clamp(l.radius * 0.036f, 4.5f, 12.0f);
+            em.ignitionTempK = std::clamp(2050.0f + l.colour[0] * 900.0f, 2050.0f, 3300.0f);
+            em.fuelRate = isSmallCandle ? 1.35f : (isInterior ? 2.10f : 2.65f);
+            em.jetSpeed = isSmallCandle ? 24.0f : (isInterior ? 42.0f : 54.0f);
+            em.curlStrength = isSmallCandle ? 12.0f : 24.0f;
             em.jetDir[0] = 0.0f; em.jetDir[1] = 0.0f; em.jetDir[2] = 1.0f;
-            em.sootSeedRate = isInterior ? 0.04f : 0.22f;
+            em.sootSeedRate = isSmallCandle ? 0.10f : (isInterior ? 0.18f : 0.45f);
         }
     }
     fp.emitterCount = emitCount;
     const float domainSpan = float(RawFluidSimHost::kFireGridRes) * fp.cellSize;
     const float halfDomain = 0.5f * domainSpan;
-    fp.domainOriginW[0] = anchorW[0] - halfDomain;
-    fp.domainOriginW[1] = anchorW[1] - halfDomain;
+    const float qAnchorX = std::floor(anchorW[0] / 64.0f) * 64.0f;
+    const float qAnchorY = std::floor(anchorW[1] / 64.0f) * 64.0f;
+    fp.domainOriginW[0] = qAnchorX - halfDomain;
+    fp.domainOriginW[1] = qAnchorY - halfDomain;
     const float floorZ = (emitCount > 0u) ? (minEmitterZ - 14.0f) : (lighting.posAdjust[2] - 124.0f);
     fp.domainOriginW[2] = floorZ - fp.cellSize * 2.0f;
     fp.floorZLocal = std::clamp((floorZ - fp.domainOriginW[2]) / fp.cellSize, 1.0f, 10.0f);
@@ -589,11 +595,12 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
         fp.obstacleCount = 2u;
     }
 
-    // 2. Build 256^2 Toroidal Shallow-Water Hydrodynamics params from camPos, footTrail[0..31], rain & Beaufort swell:
+    // 2. Build 256^2 World-Locked Toroidal Shallow-Water Hydrodynamics params (quantized to 256u tiles so
+    // the boundary sponge NEVER drags a ripple ring with camera motion, with real finite-difference actor wake velocities):
     FluidWaterParams wp{};
-    wp.camPosXY[0] = lighting.posAdjust[0];
-    wp.camPosXY[1] = lighting.posAdjust[1];
-    wp.cellSize = 8.0f; // 256 * 8 = 2048u toroidal span
+    wp.camPosXY[0] = std::floor(lighting.posAdjust[0] / 256.0f) * 256.0f;
+    wp.camPosXY[1] = std::floor(lighting.posAdjust[1] / 256.0f) * 256.0f;
+    wp.cellSize = 12.0f; // 256 * 12 = 3072u (~44m) continuous world-space shallow-water solver
     wp.dt = dtSec;
     wp.timeSec = fi.simTimeSec;
     wp.windDirXY[0] = fi.swellDirXY[0];
@@ -609,10 +616,15 @@ bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
             tr.posW[1] = fi.footTrail[i][1];
             tr.posW[2] = fi.footTrail[i][2];
             tr.strength = fi.footTrail[i][3];
-            tr.velW[0] = 0.0f;
-            tr.velW[1] = 0.0f;
-            tr.radius = 20.0f;
-            tr.splashScale = 1.0f;
+            float vx = 0.0f, vy = 0.0f;
+            if (i + 1u < 16u && fi.footTrail[i + 1u][3] > 0.01f) {
+                vx = std::clamp((fi.footTrail[i][0] - fi.footTrail[i + 1u][0]) * 4.0f, -180.0f, 180.0f);
+                vy = std::clamp((fi.footTrail[i][1] - fi.footTrail[i + 1u][1]) * 4.0f, -180.0f, 180.0f);
+            }
+            tr.velW[0] = vx;
+            tr.velW[1] = vy;
+            tr.radius = 18.0f;
+            tr.splashScale = 1.15f;
         }
     }
     wp.trailCount = wakeCount;

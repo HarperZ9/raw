@@ -34,15 +34,15 @@ float16_t3 softThreshold(float16_t3 c) {
     const float16_t br = max(c.r, max(c.g, c.b));
     // Wave 52 C2 smoothstep soft-knee + energy-conserved shoulder roll-off:
     // Strictly above diffuse surfaces, snow, clouds & plaster (<=1.95); torches, campfires, aurora & glints bloom cleanly!
-    const float16_t thresh = float16_t(2.25h);
-    const float16_t knee   = float16_t(0.32h);
+    const float16_t thresh = float16_t(3.10h);
+    const float16_t knee   = float16_t(0.40h);
     const float16_t kneeT  = smoothstep(thresh - knee, thresh + knee, br);
     const float16_t excess = max(br - thresh, float16_t(0.0h));
-    const float16_t softVal = kneeT * (excess + knee * float16_t(0.45h) * kneeT);
-    // Smooth rational shoulder roll-off prevents extreme HDR spikes from blowing out or clipping flat:
-    const float16_t rolled = (softVal * float16_t(3.2h)) / (float16_t(3.2h) + softVal);
+    const float16_t softVal = kneeT * (excess + knee * float16_t(0.35h) * kneeT);
+    // Smooth rational shoulder roll-off prevents extreme HDR spikes & sky/glacier/inn blowout:
+    const float16_t rolled = (softVal * float16_t(1.8h)) / (float16_t(1.8h) + softVal);
     const float16_t scale = rolled / max(br, float16_t(1.0e-4h));
-    return min(c * saturate(scale), float16_t3(3.2h, 3.2h, 3.2h));
+    return min(c * saturate(scale), float16_t3(1.8h, 1.8h, 1.8h));
 }
 
 // Per-tap Karis-weighted 2x2 downsample with isolated 1-pixel firefly suppression:
@@ -150,11 +150,40 @@ float4 up(float4 at : SV_Position) : SV_Target0 {
 // on extreme HDR highlights (lum > 2.5 near frame corners: warm-amber outer / cool-cyan inner radial micro-shift!).
 // SrcA = pre-bloom linear HDR scene, SrcB = 6-level bloom pyramid mip 0.
 float4 composite(float4 at : SV_Position) : SV_Target0 {
-    float sw, sh;
+    float sw, sh, bw, bh;
     SrcA.GetDimensions(sw, sh);
-    const float2 dim = max(float2(sw, sh), float2(1.0f, 1.0f));
-    const float2 uv = at.xy / dim;
-    const float4 sceneRaw = SrcA.Load(int3(clamp(int2(at.xy), int2(0, 0), max(int2(dim) - 1, int2(0, 0))), 0));
+    SrcB.GetDimensions(bw, bh);
+    // Wave 96 Supersampling Zoom-In Fix:
+    // SrcB (m_bloomUp[0]) is ALWAYS half native output resolution (ceil(W/2) x ceil(H/2)).
+    // When RAWLSS 8.5-4K supersampling is active, SrcA is 2W x 2H (sw > bw * 2.5).
+    // Resolve the FULL [0..1, 0..1] FOV with a 4-tap Karis-weighted Rotated-Grid 2x2 SSAA filter
+    // instead of cropping the top-left 1/4 quadrant!
+    const bool is2xSSAA = (sw > bw * 2.5f && sh > bh * 2.5f);
+    const float2 srcDim = max(float2(sw, sh), float2(1.0f, 1.0f));
+    const float2 outDim = is2xSSAA ? max(srcDim * 0.5f, float2(1.0f, 1.0f)) : srcDim;
+    const float2 uv = at.xy / outDim;
+    float4 sceneRaw;
+    if (is2xSSAA) {
+        const float2 invS = 1.0f / srcDim;
+        const float4 t0 = SrcA.SampleLevel(Lin, uv + float2( 0.375f,  0.125f) * invS, 0.0f);
+        const float4 t1 = SrcA.SampleLevel(Lin, uv + float2(-0.375f, -0.125f) * invS, 0.0f);
+        const float4 t2 = SrcA.SampleLevel(Lin, uv + float2(-0.125f,  0.375f) * invS, 0.0f);
+        const float4 t3 = SrcA.SampleLevel(Lin, uv + float2( 0.125f, -0.375f) * invS, 0.0f);
+        const float3 c0 = (any(isnan(t0.rgb)) || any(isinf(t0.rgb))) ? 0.0f.xxx : max(t0.rgb, 0.0f.xxx);
+        const float3 c1 = (any(isnan(t1.rgb)) || any(isinf(t1.rgb))) ? 0.0f.xxx : max(t1.rgb, 0.0f.xxx);
+        const float3 c2 = (any(isnan(t2.rgb)) || any(isinf(t2.rgb))) ? 0.0f.xxx : max(t2.rgb, 0.0f.xxx);
+        const float3 c3 = (any(isnan(t3.rgb)) || any(isinf(t3.rgb))) ? 0.0f.xxx : max(t3.rgb, 0.0f.xxx);
+        // Karis-weighted 4-tap RGSS resolve prevents single-subpixel specular fireflies while delivering true 4x SSAA:
+        const float w0 = rcp(1.0f + dot(c0, kLuma));
+        const float w1 = rcp(1.0f + dot(c1, kLuma));
+        const float w2 = rcp(1.0f + dot(c2, kLuma));
+        const float w3 = rcp(1.0f + dot(c3, kLuma));
+        const float3 rgbAvg = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3) * rcp(max(w0 + w1 + w2 + w3, 1.0e-4f));
+        const float  aAvg   = 0.25f * (t0.a + t1.a + t2.a + t3.a);
+        sceneRaw = float4(rgbAvg, isfinite(aAvg) ? saturate(aAvg) : 1.0f);
+    } else {
+        sceneRaw = SrcA.Load(int3(clamp(int2(at.xy), int2(0, 0), max(int2(srcDim) - 1, int2(0, 0))), 0));
+    }
     const float3 sceneRgb = (any(isnan(sceneRaw.rgb)) || any(isinf(sceneRaw.rgb))) ? 0.0f.xxx : max(sceneRaw.rgb, 0.0f.xxx);
     const float3 blCenter = float3(sanitizeHdrTap(SrcB.SampleLevel(Lin, uv, 0.0f).rgb));
 
@@ -179,9 +208,9 @@ float4 composite(float4 at : SV_Position) : SV_Target0 {
         bl = lerp(blCenter, blDisp, extremeGate * 0.65f);
     }
 
-    // Disciplined linear HDR bloom merge (0.055): genuine emissives glow cinematically without washing out midtones!
+    // Disciplined linear HDR bloom merge (0.028): prevents sky, sun, glacier, and indoor inn blowout
     const float scenePeak = max(sceneRgb.r, max(sceneRgb.g, sceneRgb.b));
-    const float3 outRgb = sceneRgb + bl * (0.055f / (1.0f + scenePeak * 0.78f));
+    const float3 outRgb = sceneRgb + bl * (0.028f / (1.0f + scenePeak * 1.15f));
     const float3 safeOut = (any(isnan(outRgb)) || any(isinf(outRgb))) ? sceneRgb : max(outRgb, 0.0f.xxx);
     return float4(safeOut, sceneRaw.a);
 }

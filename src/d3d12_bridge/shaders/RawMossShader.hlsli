@@ -43,17 +43,9 @@ bool rawRebirthApply3DMoss(
     if (isWarmFurOrWood || isPaintedBlue) {
         return false;
     }
-    const bool isLandscape = (base == 4u);
-    const bool isUpRock    = (N.z > 0.72f) && (distM > 1.6f)
-                          && (classId == kRawClass14_RockCliffBoulder || classId == kRawClass14_CobbleRoadPath || classId == kRawClass14_MossLichen);
-    if (!isLandscape && !isUpRock) {
-        return false;
-    }
-    const bool eligible = (classId == kRawClass14_RockCliffBoulder)
-                       || (classId == kRawClass14_CobbleRoadPath)
-                       || (classId == kRawClass14_MossLichen)
-                       || (classId == kRawClass14_TerrainGround);
-    if (!eligible) {
+    // Strictly limit subtle moss enhancement to genuinely moss-classified terrain only
+    // (eliminates splotchy green paint artifacts on wooden porches, forges, cobbles, and masonry)
+    if (classId != kRawClass14_MossLichen || base != 4u) {
         return false;
     }
 
@@ -133,7 +125,7 @@ bool rawRebirthApply3DMoss(
         mossAlpha += a;
     }
 
-    const float blendW = saturate(mossAlpha * patchMask * 0.82f);
+    const float blendW = saturate(mossAlpha * patchMask * 0.26f);
     // Keep underlying ambient illumination consistent so mossy rocks in deep shade never glow artificially
     const float baseLum = dot(col, float3(0.2126f, 0.7152f, 0.0722f));
     const float shadeMatch = clamp(0.42f + baseLum * 1.45f, 0.22f, 1.35f);

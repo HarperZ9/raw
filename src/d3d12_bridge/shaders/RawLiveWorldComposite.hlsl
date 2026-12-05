@@ -511,8 +511,11 @@ void cs_live_world_composite(uint3 dtid : SV_DispatchThreadID)
 
     // -------------------------------------------------------------------------
     // 2. LIVE GPU REFRACTIVE WATER CAUSTICS ON SUBMERGED RIVERBEDS
+    // Disabled global-plane projection here: RtWater.hlsl computes depth-exact
+    // underwater caustics strictly under real water surfaces (prevents caustics
+    // bleeding onto dry farmhouses/porches whenever camera height shifts).
     // -------------------------------------------------------------------------
-    if (waterAndCaustics.z > 0.01f && base != 5u && distM < 70.0f) {
+    if (false && waterAndCaustics.z > 0.01f && base != 5u && distM < 70.0f) {
         const float subDepthU = waterAndCaustics.x - worldAbs.z;
         if (subDepthU > -12.0f && subDepthU < 900.0f) {
             const float depthM     = max(subDepthU * kInvUnitsPerMeter, 0.0f);

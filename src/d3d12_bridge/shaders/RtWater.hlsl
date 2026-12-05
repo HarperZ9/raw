@@ -119,7 +119,10 @@ float2 evalTrochoidalWaves(float2 xy, float2 wDir, float wt, float wDist, float 
     const float2 wPerp = float2(-wDir.y, wDir.x);
     const float oceanFade = saturate(1.0f - wDist / 26000.0f);
     const float nearFade = saturate(1.0f - wDist / 6800.0f);
-    const float microFade = saturate(1.0f - wDist / 2200.0f);
+    // Wave 93 Proximity Water Noise Fix: Smoothly filter Nyquist-aliasing micro-capillaries within 260u of camera/PC
+    // so water near the player or camera is silky liquid with zero sparkling noise crawl!
+    const float proxCalm = smoothstep(55.0f, 320.0f, wDist);
+    const float microFade = saturate(1.0f - wDist / 2200.0f) * lerp(0.28f, 1.0f, proxCalm);
     static const float kFreq[8]  = {0.0049f, 0.0097f, 0.0193f, 0.0371f, 0.0683f, 0.1190f, 0.1970f, 0.3110f};
     static const float kSpeed[8] = {0.34f,   0.47f,   0.63f,   0.81f,   1.02f,   1.26f,   1.54f,   1.88f};
     static const float kAng[8]   = {0.00f,   0.52f,  -0.41f,   0.89f,  -0.78f,   1.24f,  -1.15f,   1.57f};
@@ -494,19 +497,27 @@ void water(uint3 id : SV_DispatchThreadID) {
                     float4 swNorm  = SimWaterNormal.SampleLevel(SimWaterSamp, simUv, 0.0f);
                     if (!all(isfinite(swState))) { swState = 0.0f.xxxx; }
                     if (!all(isfinite(swNorm)))  { swNorm  = float4(0.0f, 0.0f, 1.0f, 0.0f); }
-                    waveHeight3D += swState.x * (1.10f * edgeFade);
+                    waveHeight3D += clamp(swState.x, -0.65f, 0.65f) * (0.55f * edgeFade);
                     simFlowVel = swState.yz * edgeFade;
                     const float simSpd = length(simFlowVel);
-                    riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.022f) * edgeFade));
-                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.25f), -1.2f.xx, 1.2f.xx);
-                    const float sweActivity = saturate(length(sweSlope) * 3.5f + abs(swState.x) * 0.45f + simSpd * 0.028f);
-                    const float sweNormWeight = edgeFade * lerp(0.55f, 0.95f, sweActivity);
-                    n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.15f)));
-                    // Smooth foam threshold so low-level SWE noise never draws faint white bands on calm rivers:
-                    simFoamLive = smoothstep(0.24f, 0.86f, saturate(max(swState.w, swNorm.w * 0.75f))) * edgeFade;
-                    jacobianFold = max(jacobianFold, smoothstep(0.28f, 0.85f, swNorm.w) * edgeFade * 0.55f);
-                    bowHit = max(bowHit, simFoamLive * 0.72f);
+                    riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.018f) * edgeFade));
+                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.35f), -0.45f.xx, 0.45f.xx);
+                    const float sweActivity = saturate(length(sweSlope) * 2.2f + abs(swState.x) * 0.30f + simSpd * 0.020f);
+                    const float sweNormWeight = edgeFade * lerp(0.32f, 0.62f, sweActivity);
+                    n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.25f)));
+                    // Calibrated lacy foam threshold (prevents blown-out white foam blobs in shallow rivers):
+                    simFoamLive = smoothstep(0.55f, 0.96f, saturate(max(swState.w, swNorm.w * 0.60f))) * edgeFade * 0.48f;
+                    jacobianFold = max(jacobianFold, smoothstep(0.52f, 0.94f, swNorm.w) * edgeFade * 0.32f);
+                    bowHit = max(bowHit, simFoamLive * 0.45f);
                 }
+            }
+            // Wave 96 Grazing-Angle Capillary Ripple Anti-Aliasing (Nyquist pixel-footprint normal variance filter):
+            // Prevents distant/mid-range river ripples from aliasing into noisy shimmering salt-and-pepper sparkle
+            // while keeping near-field SWE wakes, caustics, and Snell refraction crisp and physically liquid!
+            const float wFootU = max(length(ddx(wpW.xy)), length(ddy(wpW.xy)));
+            const float rippleAa = saturate((wFootU - 0.85f) / 14.0f) * 0.62f;
+            if (rippleAa > 0.01f) {
+                n = normalize(lerp(n, float3(0.0f, 0.0f, 1.0f), rippleAa));
             }
             const float nvRaw = dot(n, v);
             if (nvRaw < 0.05f) { n = normalize(n + v * (0.05f - nvRaw)); }   // a wave normal never faces away
@@ -765,23 +776,25 @@ void water(uint3 id : SV_DispatchThreadID) {
                     : float3(0.004f, 0.006f, 0.006f);
                 const float3 scatter = scatterTint * max(ambientAt(float3(0.0f, 0.0f, 1.0f)), float3(0.035f, 0.045f, 0.054f)) * (isExtBody ? 1.18f : 0.65f);
                 const float nearW = 1.0f - smoothstep(3200.0f, 6400.0f, wDist);
-                // Physical Backlit & Top-Lit Translucent Nordic Emerald-Jade Wave-Crest Subsurface Scattering:
-                const float crestThin = saturate(waveHeight3D * 0.14f + (1.0f - n.z) * 4.4f);
-                const float sssVisW = (isExtBody && sunDir.w > 0.5f) ? (0.30f + 0.70f * pow(saturate(dot(-v, sunDir.xyz)), 2.8f) + 0.35f * saturate(dot(n, sunDir.xyz))) : 0.0f;
+                // Wave 94 Gerstner Ocean Lab (@t_e_t_s_u_o surpass): Backlit translucent turquoise-emerald wave-crest SSS
+                const float crestThin = saturate(waveHeight3D * 0.16f + (1.0f - n.z) * 4.8f);
+                const float sssVisW = (isExtBody && sunDir.w > 0.5f) ? (0.32f + 0.78f * pow(saturate(dot(-v, sunDir.xyz)), 2.5f) + 0.36f * saturate(dot(n, sunDir.xyz))) : 0.0f;
+                const float3 crestColW = isSeaFoam ? float3(0.022f, 0.118f, 0.104f) : float3(0.020f, 0.094f, 0.076f);
                 const float3 waveSSS = (isExtBody && sunDir.w > 0.5f)
-                    ? float3(0.020f, 0.092f, 0.076f) * sunColour.rgb * (sssVisW * crestThin * (1.0f - saturate(clouds.x * 0.72f)) * wCloudCoup.crestSssTransmittance * 0.44f)
+                    ? crestColW * sunColour.rgb * (sssVisW * crestThin * (1.0f - saturate(clouds.x * 0.70f)) * wCloudCoup.crestSssTransmittance * 0.50f)
                     : 0.0f.xxx;
-                // Wave 38 + Wave 64 Weighty Organic Cellular Lacy Foam (~0.25x speed, coherent SWE advection):
+                // Wave 38 + Wave 64 + Wave 94 Wind-Aligned Ocean Foam Streaks & Coherent SWE Advection:
                 const float wtF = physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w;
                 const float wtFSlow = wtF * 0.25f;
                 const float2 foamFlow = normalize(cloudWind.xy + float2(1.0f, 0.35f));
                 const float2 foamPerp = float2(-foamFlow.y, foamFlow.x);
                 const float windSpeedW = saturate(length(cloudWind.xy) / 340.0f + weather.w * 0.45f + saturate((beaufort - 2.0f) / 7.0f) * 0.65f);
-                const float2 wCapP = float2(dot(wpW.xy, foamFlow) * 0.018f - wtFSlow * (0.28f + windSpeedW * 0.45f), dot(wpW.xy, foamPerp) * 0.038f);
-                const float windCapBreak = smoothstep(0.24f, 0.78f, rawNoise3Grad(float3(wCapP, wtFSlow * 0.24f + 19.7f)).x);
+                const float2 wCapP = float2(dot(wpW.xy, foamFlow) * 0.014f - wtFSlow * (0.28f + windSpeedW * 0.45f), dot(wpW.xy, foamPerp) * 0.052f);
+                const float windCapBreak = smoothstep(0.22f, 0.76f, rawNoise3Grad(float3(wCapP, wtFSlow * 0.24f + 19.7f)).x);
+                const float windStreakW = isSeaFoam ? smoothstep(0.42f, 0.86f, rawNoise3Grad(float3(wCapP * float2(0.55f, 2.25f), wtFSlow * 0.16f + 7.1f)).x) * windSpeedW * 0.34f : 0.0f;
                 const float crestBreak = isSeaFoam
-                    ? saturate((jacobianFold - lerp(0.56f, 0.30f, windSpeedW)) * 2.15f) * smoothstep(24.0f, 110.0f, depthV)
-                      * (0.35f + 0.65f * windSpeedW) * lerp(0.55f, 1.15f, windCapBreak)
+                    ? saturate(((jacobianFold - lerp(0.54f, 0.28f, windSpeedW)) * 2.25f + windStreakW)) * smoothstep(24.0f, 110.0f, depthV)
+                      * (0.38f + 0.62f * windSpeedW) * lerp(0.58f, 1.18f, windCapBreak)
                     : 0.0f;
                 const float depthM = depthV * (1.0f / 70.0f);
                 const float shoreJitter = rawNoise3Grad(float3(wpW.xy * 0.022f, wtFSlow * 0.28f)).x;
@@ -845,6 +858,63 @@ void water(uint3 id : SV_DispatchThreadID) {
                 const float troughWeight = lerp(0.70f, 1.22f, saturate(0.46f + clamp(waveHeight3D * 0.14f, -0.38f, 0.38f) + jacobianFold * 0.52f));
                 const float3 waterBody = (((bed * shoreDark + caus) * T + scatter * (1.0f - T)) * (waveFacet * troughWeight) + waveSSS + uwShaft + meniscusGlint);
                 body = lerp(waterBody, foamLit, foamMask * 0.82f);
+
+                // Wave 94 River Drifting Autumn Leaves & Rocky Eddy Swirling (@tenpercent_app surpass):
+                // Procedural floating maple/birch autumn leaves advected along river flow, swirling around rock lee eddies
+                // and pooling in calm shallow shoreline pockets (exterior non-sea rivers, suppressed in frozen deep winter).
+                if (isExtBody && !isSeaFoam && depthM < 2.6f && wDist < 2200.0f && seasonThermal1.x < 0.45f) {
+                    const float leafFade = (1.0f - smoothstep(1050.0f, 2200.0f, wDist)) * smoothstep(0.02f, 0.14f, depthM);
+                    const float shorePool = (1.0f - smoothstep(0.10f, 1.85f, depthM)) * lerp(1.0f, 0.32f, riverFlowSpeed);
+                    const float eddyTrap = saturate(eddyLee * 0.92f + bowHit * 0.35f);
+                    const float riftAutumn = (wpW.x > 65000.0f && wpW.y < 15000.0f) ? 1.0f : 0.48f;
+                    const float poolWeight = saturate(max(shorePool, eddyTrap)) * riftAutumn * leafFade;
+                    if (poolWeight > 0.04f) {
+                        const float2 leafAdv = wpW.xy * 0.046f - riverFlowDir * (wtFSlow * (1.45f + riverFlowSpeed * 1.90f));
+                        const float4 curlL = rawNoise3Grad(float3(leafAdv * 0.45f, wtFSlow * 0.22f + 3.1f));
+                        const float2 leafUv = leafAdv + float2(curlL.z, -curlL.y) * (0.36f + eddyTrap * 0.85f);
+                        const float2 lCell = floor(leafUv);
+                        const float2 lFrac = frac(leafUv) - 0.5f;
+                        const float lSeed = frac(sin(dot(lCell, float2(127.1f, 311.7f))) * 43758.5453f);
+                        const float lSeed2 = frac(sin(dot(lCell, float2(269.5f, 183.3f))) * 19283.7412f);
+                        const float lAng = lSeed * 6.28318f + wtFSlow * (0.45f + eddyTrap * 1.6f) * (lSeed2 > 0.5f ? 1.0f : -1.0f);
+                        float sA, cA; sincos(lAng, sA, cA);
+                        const float2 lOff = lFrac - (float2(lSeed, lSeed2) - 0.5f) * 0.44f;
+                        const float2 lRot = float2(lOff.x * cA - lOff.y * sA, lOff.x * sA + lOff.y * cA);
+                        // Elliptical pointed autumn leaf silhouette
+                        const float lShape = length(float2(lRot.x * 3.8f, lRot.y * 6.4f));
+                        const float lPresent = step(lerp(0.84f, 0.32f, poolWeight), lSeed2);
+                        const float leafAlpha = (1.0f - smoothstep(0.45f, 0.82f, lShape)) * lPresent * leafFade * (1.0f - foamMask * 0.65f);
+                        if (leafAlpha > 0.01f) {
+                            const float3 leafAlb = lerp(float3(0.42f, 0.14f, 0.04f), float3(0.68f, 0.38f, 0.06f), lSeed);
+                            const float leafSun = (sunDir.w > 0.5f) ? saturate(dot(n, sunDir.xyz) * 0.65f + 0.35f) : 0.0f;
+                            const float3 leafLit = leafAlb * (max(ambientAt(float3(0.0f, 0.0f, 1.0f)), 0.07f.xxx) + sunColour.rgb * (leafSun * 0.68f));
+                            body = lerp(body, leafLit, saturate(leafAlpha * 0.90f));
+                        }
+                    }
+                    // Wave 95 Gnomon Swamp Photogrammetry Duckweed Mat & Tannin Peat Bog Surface (Morthal / Hjaalmarch):
+                    // Shallow calm swamp pools grow organic olive-emerald duckweed mats that part around wading footsteps!
+                    const bool inMorthalSwamp = (wpW.x < -20000.0f && wpW.x > -95000.0f && wpW.y > 25000.0f && wpW.y < 90000.0f);
+                    if (inMorthalSwamp && depthM < 1.95f) {
+                        const float swampCalm = (1.0f - smoothstep(0.15f, 1.85f, depthM)) * (1.0f - saturate(riverFlowSpeed * 0.85f));
+                        float wadeClear = 1.0f;
+                        [loop] for (uint dwi = 0u; dwi < 16u; ++dwi) {
+                            const float4 ftDw = footTrail[dwi];
+                            if (ftDw.w <= 0.01f) { continue; }
+                            const float rDw = length(wpW.xy - ftDw.xy);
+                            wadeClear *= smoothstep(14.0f, 64.0f, rDw);
+                        }
+                        const float2 dwUv = wpW.xy * 0.032f - riverFlowDir * (wtFSlow * 0.25f);
+                        const float dwMacro = rawNoise3Grad(float3(dwUv * 0.42f, wtFSlow * 0.04f + 9.2f)).x;
+                        const float dwMicro = vNoise2D(dwUv * 7.8f + float2(dwMacro * 2.1f, -dwMacro * 1.7f));
+                        const float dwMask = smoothstep(0.46f, 0.72f, dwMacro * 0.72f + dwMicro * 0.38f) * swampCalm * wadeClear * leafFade;
+                        if (dwMask > 0.01f) {
+                            const float3 dwAlb = lerp(float3(0.14f, 0.24f, 0.07f), float3(0.28f, 0.42f, 0.12f), dwMicro);
+                            const float dwSun = (sunDir.w > 0.5f) ? saturate(dot(n, sunDir.xyz) * 0.60f + 0.40f) : 0.0f;
+                            const float3 dwLit = dwAlb * (max(ambientAt(float3(0.0f, 0.0f, 1.0f)), 0.06f.xxx) + sunColour.rgb * (dwSun * 0.58f));
+                            body = lerp(body, dwLit, saturate(dwMask * 0.82f));
+                        }
+                    }
+                }
             } else if (simFoamLive > 0.02f) {
                 const float3 foamLitFar = (max(ambientAt(float3(0.0f, 0.0f, 1.0f)), 0.06f.xxx) * 0.90f + sunColour.rgb * (sunDir.w > 0.5f ? 0.36f : 0.0f)) * float3(0.94f, 0.97f, 0.98f);
                 body = lerp(body, foamLitFar, saturate(simFoamLive * 0.65f));

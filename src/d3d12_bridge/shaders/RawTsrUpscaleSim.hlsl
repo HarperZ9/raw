@@ -56,7 +56,7 @@ float3 ToneCompress(float3 c)
 
 float3 ToneExpand(float3 c)
 {
-    return c / max(1.0f - max(Luma709(c), 0.0f), 1.0e-4f);
+    return c / max(1.0f - clamp(Luma709(c), 0.0f, 0.97f), 0.03f);
 }
 
 float3 RgbToYCoCg(float3 rgb)
@@ -250,8 +250,8 @@ void cs_tsr_resolve(uint3 dtid : SV_DispatchThreadID)
 
     // Tighten variance box under fast motion/depth edges for zero disocclusion ghosting;
     // preserve thin sub-pixel lines inside [boxHardMin, boxHardMax] when completely static.
-    const float staticFactor  = (1.0f - saturate(velOutPx * 2.0f)) * (1.0f - depthEdge);
-    const float motionScale   = lerp(lerp(1.0f, 0.72f, saturate(velOutPx / 12.0f)), 1.50f, staticFactor);
+    const float staticFactor  = (1.0f - saturate(velOutPx * 2.5f)) * (1.0f - depthEdge);
+    const float motionScale   = lerp(lerp(0.82f, 0.48f, saturate(velOutPx / 8.0f)), 1.05f, staticFactor);
     const float gamma         = max(gTsrParams.y, 0.25f) * motionScale;
     const float3 boxMin       = max(m1 - gamma * sigma, boxHardMin);
     const float3 boxMax       = min(m1 + gamma * sigma, boxHardMax);
@@ -275,9 +275,9 @@ void cs_tsr_resolve(uint3 dtid : SV_DispatchThreadID)
     const float hitAlpha     = saturate(subpixelHit / max(histConf * 3.0f + subpixelHit, 0.35f));
     float       curAlpha     = lerp(baseAlpha * 0.15f, max(baseAlpha * 2.0f, hitAlpha * 0.55f), subpixelHit);
 
-    // On motion/disocclusion or reactive mask (fire/sparks), switch immediately to responsive blend
-    const float motionReject = disocc * saturate(velOutPx * 0.25f + depthEdge);
-    curAlpha = max(curAlpha, motionReject * 0.85f);
+    // On motion/disocclusion or reactive mask (fire/sparks), switch immediately to responsive blend (anti-ghosting)
+    const float motionReject = max(disocc * saturate(velOutPx * 0.35f + depthEdge), saturate(velOutPx * 0.10f) * 0.45f);
+    curAlpha = max(curAlpha, motionReject * 0.92f);
     curAlpha = lerp(curAlpha, 1.0f, maxReactive);
 
     const float  histWeight = saturate(1.0f - curAlpha);

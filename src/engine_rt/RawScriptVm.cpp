@@ -101,8 +101,14 @@ RawScriptVm::RawScriptVm() {
 }
 
 void RawScriptVm::InitDefaultArena() {
-    m_arena.count = 256;
+    m_arena.count = 512;
     for (uint32_t i = 0; i < EntitySoA::kMaxEntities; ++i) {
+        m_arena.cols[size_t(Field::PosX)][i]      = 0.0f;
+        m_arena.cols[size_t(Field::PosY)][i]      = 0.0f;
+        m_arena.cols[size_t(Field::PosZ)][i]      = 0.0f;
+        m_arena.cols[size_t(Field::VelX)][i]      = 0.0f;
+        m_arena.cols[size_t(Field::VelY)][i]      = 0.0f;
+        m_arena.cols[size_t(Field::VelZ)][i]      = 0.0f;
         m_arena.cols[size_t(Field::Health)][i]    = 100.0f;
         m_arena.cols[size_t(Field::Stamina)][i]   = 100.0f;
         m_arena.cols[size_t(Field::Magicka)][i]   = 100.0f;

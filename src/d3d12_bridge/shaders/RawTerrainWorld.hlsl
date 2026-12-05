@@ -777,9 +777,9 @@ float4 ps_terrain_main(TerrainOutVert inp, bool isFrontFace : SV_IsFrontFace) : 
     const float optDepth = min(viewDist * baseDens * lerp(0.45f, 1.30f, altFactor), 24.0f);
     const float trans = exp(-optDepth);
 
-    // Altitude-stratified river-valley mist cohesion matching DistantLod.hlsli & FroxelPass.hlsl:
+    // Pure world-space river-valley mist floor (invariant to camera altitude/pitch):
     const float valleyFloorT = (engineWorld.z > 0.5f && engineWorld.x > -13000.0f)
-        ? engineWorld.x : min(camPosW.z - 260.0f, -120.0f);
+        ? engineWorld.x : -1800.0f;
     const float hAboveVal = max(inp.absWorldPos.z - valleyFloorT, 0.0f);
     const float invMistStr = saturate(phenology1.z * 0.65f + weather.x * 0.40f + weather.w * 0.55f);
     const float valleyPoolT = exp(-min(hAboveVal / lerp(900.0f, 1650.0f, invMistStr), 24.0f));

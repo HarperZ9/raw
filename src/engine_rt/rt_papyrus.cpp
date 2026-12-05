@@ -1,5 +1,6 @@
 // Papyrus: the VM's update timed, its budget fixed or adaptive (RAW engine runtime). Original work, MIT.
 #include "rt_papyrus.h"
+#include "rt_neural_decision_ai.h"
 #include "rt_patch.h"
 
 #include <windows.h>
@@ -26,8 +27,8 @@ std::atomic<int64_t> g_vmCalls{0};
 float g_budgetOverride = -1.0f;
 std::atomic<float> g_lastBudget{0.0f};
 std::atomic<int64_t> g_vmFrameTicks{0};      // VM time since the last present
-// Adaptive budget: the VM gets a share of the time the frame has left before its target (ON by default for smooth 120Hz pacing).
-struct Adaptive { bool on = true; float targetMs = 11.0f, minMs = 0.8f, maxMs = 4.5f, share = 0.40f; } g_adapt;
+// Adaptive budget: tightly caps legacy Papyrus VM frame time (max 2.4 ms, 28% spare share) so native RAW sim stays hitch-free.
+struct Adaptive { bool on = true; float targetMs = 11.0f, minMs = 0.8f, maxMs = 2.4f, share = 0.28f; } g_adapt;
 std::atomic<float> g_adaptBudget{-1.0f};
 double g_adaptSum = 0; uint64_t g_adaptN = 0;  // the budget given, averaged per measure
 double g_costEma = 0;                          // frame time without the VM, smoothed
@@ -49,6 +50,7 @@ void Timed(VmFn orig, void* self, float budget) {
 // target, times the share, is the next budget, held between min and max.
 void AdaptOnPresent(double frameMs) {
     const double vmMs = double(g_vmFrameTicks.exchange(0)) * 1000.0 / double(g_freq.QuadPart);
+    NeuralAiOnPresent(frameMs, vmMs);
     if (!g_adapt.on || frameMs <= 0) return;
     const double cost = std::max(0.0, frameMs - vmMs);
     g_costEma = g_costEma <= 0 ? cost : g_costEma * 0.9 + cost * 0.1;
@@ -174,6 +176,7 @@ std::string PapyrusStats() {
         out += b;
     }
     g_adaptSum = 0; g_adaptN = 0;
+    out += NeuralAiStats();
     return out;
 }
 

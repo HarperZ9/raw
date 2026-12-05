@@ -178,10 +178,15 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // What the ridges that block the sky send back (RtShadow.hlsl, farOccluded; [Lighting] RtFar), as the near bounce is.
     if (rt && (flags.x & FLAG_BOUNCE) != 0u && sunColour.w > 0.5f) { amb += RtBounce.Load(ip).rgb * proj.w * (farTreeCard ? 0.82f : 1.25f); }
     float3 direct = effSunCol * (nl * sh * sunBoostL * (farTreeCard ? 0.86f : 1.0f));
-    // Warm sunrise/sunset canopy rim & chlorophyll subsurface transmission on distant tree billboards (FOL-04 relit impostors).
+    // Wave 94 SmartImposters (@SamGCoder surpass): Octahedral hemisphere canopy normal & directional rim volume
+    // so distant Tamriel pine billboards turn naturally toward the sun and receive cool sky-rim wrap!
     if (farTreeCard && sunColour.w > 0.5f && nightLod < 0.85f) {
+        const float octRad = saturate(sqrt(u * u + v * v));
+        const float octRim = smoothstep(0.42f, 0.96f, octRad);
         const float backTree = pow(saturate(dot(-toCam, sunDir.xyz)), 2.6f);
-        direct += effSunCol * float3(0.46f, 0.78f, 0.28f) * (backTree * sh * 0.22f * (1.0f - nightLod));
+        const float sideWrap = saturate(dot(canopy, sunDir.xyz) * 0.5f + 0.5f);
+        direct += effSunCol * float3(0.46f, 0.78f, 0.28f) * ((backTree * 0.22f + octRim * sideWrap * 0.14f) * sh * (1.0f - nightLod));
+        amb += uSkyHL * (octRim * 0.10f * (1.0f - nightLod * 0.5f));
     }
     if (nearGrass && sunColour.w > 0.5f) {
         // Pillar 7(a): Real-time GPU Grass Bending around player footsteps (footTrail[0..7]) + rolling wind-gust meadow waves!
@@ -228,9 +233,10 @@ float3 distantLit(int3 ip, float2 at, float d) {
     // Distant ridges rise smoothly out of river-valley inversion mist (coupled with engineWorld.x waterHeight,
     // phenology1.z inversionStrength01, golden-hour dawn/dusk & cloudVisLod) with zero pop-in seam!
     if (sunColour.w > 0.5f && zDist > 2600.0f) {
+        // Pure world-space valley floor (invariant to camera altitude/pitch):
         const float valleyFloorZ = (engineWorld.z > 0.5f && engineWorld.x > -13000.0f)
             ? engineWorld.x
-            : min(camPosW.z - 260.0f, -120.0f);
+            : -1800.0f;
         const float hAboveValley = max(wpLod.z - valleyFloorZ, 0.0f);
         const float invStr = saturate(phenology1.z);
         const float humidLod = saturate(weather.x * 0.50f + weather.w * 0.75f + cloudC * 0.35f);

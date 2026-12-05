@@ -278,7 +278,7 @@ void cs_fire_inject(uint3 tid : SV_DispatchThreadID)
         const float dirLen   = length(rawDir);
         const float3 jetDir  = (dirLen > 1.0e-3f) ? (rawDir / dirLen) : float3(0.0f, 0.0f, 1.0f);
         const float rawSoot  = max(sanitizeFinite1(emitterDirSoot[ei].w, 0.0f), 0.0f);
-        const float sootSeed = isInterior ? min(rawSoot, 0.12f) : min(rawSoot, 1.5f);
+        const float sootSeed = isInterior ? min(rawSoot, 0.34f) : min(rawSoot, 1.85f);
 
         // Multi-octave analytical curl-noise warp: replaces smooth spherical blob with sharp upward-licking flame tongues.
         const float invR = 1.0f / max(radius, 1.0f);
@@ -291,12 +291,12 @@ void cs_fire_inject(uint3 tid : SV_DispatchThreadID)
         const float3 radialVec = delta - jetDir * hAlong;
         const float3 curlPerp = curl - jetDir * dot(curl, jetDir);
         const float heightRise = saturate((hNorm + 0.35f) / 1.85f);
-        // Tapered flame cone/teardrop (tightly anchored hearth/brazier base, crisp upward-licking tongues, never a floating sphere)
+        // Tapered flame cone/teardrop with strong 3D curl-vortex flame-tongue shear (Mantaflow/Blender-caliber licking tongues):
         const float baseAnchor = smoothstep(-0.25f, 0.30f, hNorm);
-        const float coneTaper = lerp(1.04f, 0.38f, heightRise) * lerp(0.90f, 1.0f, baseAnchor);
-        const float3 warpedRad = radialVec + curlPerp * (radius * (0.10f + 0.30f * heightRise));
+        const float coneTaper = lerp(1.02f, 0.32f, heightRise) * lerp(0.90f, 1.0f, baseAnchor);
+        const float3 warpedRad = radialVec + curlPerp * (radius * (0.16f + 0.48f * heightRise));
         const float rNorm = length(warpedRad) / max(radius * coneTaper, 0.5f);
-        const float vNorm = (hAlong >= 0.0f) ? (hNorm / 1.65f) : (-hNorm / 0.72f);
+        const float vNorm = (hAlong >= 0.0f) ? (hNorm / 2.15f) : (-hNorm / 0.70f);
         const float dEff = sqrt(rNorm * rNorm + vNorm * vNorm);
         const float tongueLo = fireNoise3Grad(
             wp * (0.52f * invR) - jetDir * (timeSec * 4.2f) + float3(float(ei) * 3.1f, 1.7f, 0.0f)).x;
@@ -329,10 +329,10 @@ void cs_fire_inject(uint3 tid : SV_DispatchThreadID)
             thermo.x = max(thermo.x, targetT);
             thermo.y = min(thermo.y + fuelRate * w * dt * flicker, 2.5f);
         }
-        // Bounded soot injection (strongly throttled indoors to prevent black smoke pooling under ceilings;
-        // outdoors builds a rich billowing dark charcoal smoke column rising above the flame core)
-        const float sootGain = isInterior ? 1.0f : 2.65f;
-        thermo.z = min(thermo.z + sootSeed * sootGain * sootCollarW * dt, isInterior ? 0.85f : 4.0f);
+        // Bounded soot injection (delicate curling smoke wisps indoors with 0.78 transmittance safety floor;
+        // outdoors builds a rich billowing dark charcoal smoke column rising above the flame core):
+        const float sootGain = isInterior ? 1.65f : 3.20f;
+        thermo.z = min(thermo.z + sootSeed * sootGain * sootCollarW * dt, isInterior ? 1.15f : 4.0f);
         // Velocity jet + divergence-free curl perturbation
         const float velW = max(w, sootCollarW * 0.65f);
         const float3 jetVel = jetDir * (jetSpeed * flicker) + curl * curlAmp;
@@ -504,9 +504,12 @@ void cs_fire_forces_combust(uint3 tid : SV_DispatchThreadID)
     const float fBuoyZ = physicsA.y * (T - tAmb) - physicsA.z * soot;
     const float3 fBuoy = float3(0.0f, 0.0f, fBuoyZ);
 
-    // 3) Synoptic Cross-Wind Drag (stronger on lofted plume & smoke)
+    // 3) Synoptic Cross-Wind Drag & Gust Shear (stronger on lofted outdoor plumes & smoke)
     const float plumeMask = saturate((T - tAmb) * 0.002f + soot * 0.65f);
-    const float3 fWind = physicsA.w * plumeMask * (windAndAmbient.xyz - u);
+    const float windSpeed = length(windAndAmbient.xyz);
+    const float stormShear = saturate((windSpeed - 18.0f) / 72.0f);
+    const float gustPulse = 1.0f + 0.38f * stormShear * sin(dtAndTime.y * 2.9f + dot(wpForces.xy, float2(0.017f, 0.013f)));
+    const float3 fWind = (physicsA.w * gustPulse) * plumeMask * (windAndAmbient.xyz - u);
 
     // Update velocity + gentle viscous damping
     u += dt * (fVort + fBuoy + fWind);
@@ -517,15 +520,27 @@ void cs_fire_forces_combust(uint3 tid : SV_DispatchThreadID)
     const float actTa = max(physicsB.y, 1.0f);
     const float heatQ = max(physicsB.z, 0.0f);
     const float sootYield = max(physicsB.w, 0.0f);
+    const bool isInterior = hasCeilingBit();
+    // Wave 93 Pyro-Rain / Heavy Storm Extinguishment (mirrors raw_surpass_solvers_w93.bld):
+    // Sheltered indoor hearths stay warm; exposed outdoor flames bow in strong gales and hiss out into steam during
+    // heavy storms (flag bit 3 or extreme wind speed + cold rainstorm conditions).
+    const bool heavyRainBit = (uint(boundsAndFlags.w + 0.5f) & 8u) != 0u;
+    const float rainQuench01 = isInterior ? 0.0f
+        : max(heavyRainBit ? 0.85f : 0.0f, saturate((windSpeed - 52.0f) / 68.0f) * smoothstep(292.0f, 276.0f, tAmb));
 
     const float ignGate = smoothstep(520.0f, 760.0f, T);
-    const float rateK = arrA * exp(-min(actTa / max(T, 1.0f), 60.0f)) * ignGate;
+    const float rateK = arrA * exp(-min(actTa / max(T, 1.0f), 60.0f)) * ignGate * (1.0f - 0.72f * rainQuench01);
     const float burnFrac = 1.0f - exp(-rateK * dt);
     const float burnedFuel = fuel * burnFrac;
-    const bool isInterior = hasCeilingBit();
 
     fuel = max(0.0f, fuel - burnedFuel);
     T = min(T + heatQ * burnedFuel, 6500.0f);
+    if (rainQuench01 > 0.01f) {
+        // Evaporative raindrop cooling + steam plume hiss
+        const float quenchCool = exp(-rainQuench01 * 2.6f * dt);
+        T = tAmb + max(0.0f, T - tAmb) * quenchCool;
+        soot = min(soot + rainQuench01 * smoothstep(420.0f, 1100.0f, T) * dt * 0.45f, 3.2f);
+    }
     const float effSootYield = isInterior ? (sootYield * 0.28f) : sootYield;
     soot = min(soot + effSootYield * burnedFuel, isInterior ? 0.85f : 4.0f);
     const float burnRate = burnedFuel / max(dt, 1.0e-4f);

@@ -173,11 +173,11 @@ float3 distantLit(int3 ip, float2 at, float d) {
     evalWorldAtmosphere(uSunL, uSkyZL, uSkyHL, uAmbUpL, uAmbDnL);
     const float3 hemiFloor = lerp(uAmbDnL * float3(0.96f, 1.00f, 1.04f), uAmbUpL, saturate(n.z * 0.5f + 0.5f));
     amb = max(amb, hemiFloor * (farTreeCard ? 0.62f : 0.34f));
-    // Dynamic near-field grass lighting & gentle distant tree-LOD crown AO (prevents pitch-black lower trunks):
-    const float grassAo = nearGrass && (flags.x & FLAG_AO) != 0u ? lerp(1.0f, AoHist.Load(ip).x, 0.80f) : 1.0f;
-    const float skyPow = farTreeCard ? pow(saturate(skyVis), 1.05f) : pow(saturate(skyVis), 1.38f);
+    // Dynamic near-field grass lighting & gentle distant terrain/tree-LOD AO floor (prevents black mountain/trunk voids):
+    const float grassAo = nearGrass && (flags.x & FLAG_AO) != 0u ? lerp(1.0f, AoHist.Load(ip).x, 0.72f) : 1.0f;
+    const float skyPow = farTreeCard ? pow(saturate(skyVis), 1.05f) : pow(saturate(skyVis), 1.12f);
     const float occBase = lerp(1.0f, skyPow, max(cluster.w, 0.80f));
-    const float occ = min(farTreeCard ? max(occBase, 0.38f) : occBase, grassAo);
+    const float occ = min(max(occBase, farTreeCard ? 0.42f : 0.34f), grassAo);
     const float crownAo = farTreeCard ? lerp(0.58f, 0.94f, saturate(v * 0.5f + 0.5f)) : 1.0f;
     amb *= (nearGrass ? lerp(occ.xxx, gtaoMultiBounce(occ, saturate(albedo)), 0.45f) * lerp(0.52f, 1.0f, saturate(v * 0.5f + 0.65f)) : (occ * crownAo).xxx) * ambScaleL;
     // What the ridges that block the sky send back (RtShadow.hlsl, farOccluded; [Lighting] RtFar), as the near bounce is.
@@ -212,15 +212,7 @@ float3 distantLit(int3 ip, float2 at, float d) {
                 trampleOcc = min(trampleOcc, lerp(1.0f, 0.62f, push));
             }
         }
-        // Wave 35 Interactive Camera-Body & Actor Grass Parting (Vidar / nintendobu) + Traveling Wind Gust Waves:
-        const float2 fromEyeG = p.xy - eyeAt().xy;
-        const float eyeD2 = dot(fromEyeG, fromEyeG);
-        if (eyeD2 > 1.0f && eyeD2 < 9025.0f && abs(p.z - eyeAt().z) < 140.0f) {
-            const float eDist = sqrt(eyeD2);
-            const float ePush = saturate(1.0f - eDist / 95.0f);
-            trampleBend += (fromEyeG / eDist) * (ePush * ePush * 0.85f);
-            trampleOcc = min(trampleOcc, lerp(1.0f, 0.74f, ePush));
-        }
+        // Pure world-space actor trample + wind gust waves (removed camera-eye grass parting so camera motion never shifts grass):
         n = normalize(n + float3(trampleBend + windG * (gustG * 0.28f), 0.0f));
         // Per-blade directional micro-shadow march (grounds grass tufts cleanly inside terrain, rock & tree shadows).
         const float grassMicroSh = (!rt && zDist < 2600.0f) ? screenShadow(p + n * 0.6f, sunDir.xyz, 18.0f, 0.02f, ign(px), 6u) : 1.0f;

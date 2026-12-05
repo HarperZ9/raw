@@ -59,6 +59,7 @@ bool RawOverrideRegistry::LoadEntry(RawOverrideEntry& e, RawMeshHost* meshHost) 
 }
 
 uint32_t RawOverrideRegistry::ScanDirectory(const std::string& overridesDir, RawMeshHost* meshHost, std::string* outLog) {
+    m_rootDir = overridesDir;
     m_entries.clear();
     m_byFormId.clear();
     m_byKey.clear();
@@ -129,6 +130,31 @@ uint32_t RawOverrideRegistry::PollHotReload(RawMeshHost* meshHost) {
         const uint64_t ts = FileWriteStamp(e.sourcePath);
         if (ts != 0 && ts != e.lastWriteTicks) {
             if (LoadEntry(e, meshHost)) ++reloaded;
+        }
+    }
+    // Live hot-discovery of newly dropped .glb/.obj overrides (zero restart, surpassing Mesh Reload Framework + XPMF):
+    if (!m_rootDir.empty()) {
+        std::error_code ec;
+        const fs::path root(m_rootDir);
+        if (fs::exists(root, ec) && fs::is_directory(root, ec)) {
+            for (const auto& entry : fs::recursive_directory_iterator(root, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                const std::string ext = LowerNorm(entry.path().extension().string());
+                if (ext != ".glb" && ext != ".obj") continue;
+                const std::string key = LowerNorm(entry.path().stem().string());
+                if (m_byKey.count(key)) continue;
+                RawOverrideEntry e{};
+                e.key = key;
+                TryParseHexFormId(key, &e.formId);
+                e.sourcePath = entry.path().string();
+                if (LoadEntry(e, meshHost)) {
+                    const size_t idx = m_entries.size();
+                    m_byKey[e.key] = idx;
+                    if (e.formId) m_byFormId[e.formId] = idx;
+                    m_entries.push_back(std::move(e));
+                    ++reloaded;
+                }
+            }
         }
     }
     return reloaded;

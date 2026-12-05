@@ -45,6 +45,7 @@ public:
 private:
     bool LoadEntry(RawOverrideEntry& e, RawMeshHost* meshHost);
 
+    std::string                            m_rootDir;
     std::vector<RawOverrideEntry>          m_entries;
     std::unordered_map<uint32_t, size_t>   m_byFormId;
     std::unordered_map<std::string, size_t> m_byKey;

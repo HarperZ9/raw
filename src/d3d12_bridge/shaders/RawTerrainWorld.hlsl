@@ -355,12 +355,14 @@ void evalCleanGlacialIce(float3 absPos, float3 nUnit, float3 V, float3 L, float3
 // Stage 3: Pixel Shader (Scene-Depth Occlusion + 6-Biome PBR + Deep Boreal Conifers)
 // ============================================================================
 float4 ps_terrain_main(TerrainOutVert inp, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
-    // 1. Exact Occlusion against Skyrim's Standard-Z Scene Depth (0 = near, 1 = far; sky >= 0.99998).
-    // Tamriel mountains, architecture, trees, and actors ALWAYS occlude procedural frontier geometry,
-    // while sky/empty void (sceneD >= 0.99998) NEVER occludes it.
+    // 1. Strict Standard-Z Depth Bounds & Sky-Dome Horizon Guard:
+    // Discard invalid/clipped depth and prevent procedural frontier terrain from ever floating over upper sky pixels.
+    if (!isfinite(inp.clipPos.z) || inp.clipPos.z <= 0.0f || inp.clipPos.z >= 0.99998f) {
+        discard;
+    }
     const int2 px = clamp(int2(inp.clipPos.xy), int2(0, 0), max(int2(dims.xy) - int2(1, 1), int2(0, 0)));
     const float sceneD = SceneDepth.Load(int3(px, 0));
-    if (sceneD > 0.0f && sceneD < 0.99998f && sceneD < inp.clipPos.z) {
+    if (sceneD > 0.0f && sceneD < 0.99998f && sceneD < inp.clipPos.z - 1.0e-6f) {
         discard;
     }
 
@@ -369,6 +371,10 @@ float4 ps_terrain_main(TerrainOutVert inp, bool isFrontFace : SV_IsFrontFace) : 
     const float3 toEye = eyeAt() - inp.relWorldPos;
     const float  viewDist = max(length(toEye), 1.0f);
     const float3 V = toEye / viewDist;
+    // Never draw procedural volcanic/crystal frontier chunks floating into the upper sky dome or above world ceiling:
+    if (sceneD >= 0.99998f && (-V.z > 0.20f || inp.absWorldPos.z > 14000.0f || viewDist < 1800.0f)) {
+        discard;
+    }
     const float3 L = astroSunDir();
 
     // Unified world-space atmosphere & lighting oracle from LightingCommon.hlsli

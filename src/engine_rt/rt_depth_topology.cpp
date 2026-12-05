@@ -303,8 +303,8 @@ void DepthTopologyInit(const Image& img, const std::vector<RefTarget>& refs) {
 void DepthTopologyOnPresent() {
     if (!g_base) return;
     const uint32_t tick = ++g_presentTick;
-    // Sample every 15 presents (~4 Hz at 60 FPS) to keep render-thread overhead near zero.
-    if ((tick % 15u) != 1u) return;
+    // Sample every 4 presents (~15 Hz at 60 FPS) for responsive 1st/3rd person and cell transition clip stabilization.
+    if ((tick % 4u) != 1u) return;
 
     EngineView ev{};
     RAW_EngineView(&ev);

@@ -291,15 +291,14 @@ void water(uint3 id : SV_DispatchThreadID) {
     const float zBedW  = (dBed < 1.0f && dBed > 0.0f) ? viewZOf(dBed) : 1.0e9f;
     const float rawDepthDiff = (zBedW < 1.0e8f && zSurfW < 1.0e8f) ? max(zBedW - zSurfW, 0.0f) : 120.0f;
     const float waterCompDiff = hasPreWater ? length(game.rgb - PreWater[id.xy].rgb) : 1.0f;
-    // Wave 63 + Wave 65: Eliminate horizontal 24-bit quantized shallow-water scanline cutouts completely!
-    // Never binary-discard shallow shorelines where zSurfW ~= zBedW; instead include pixels up to
-    // distance-scaled shallowDepthTol and feather smoothly with continuous optical-depth coverage alpha.
+    // Strict World-Space Surface Ownership (zero terrain bleed-through, native waterfall/rapids inclusion):
+    // Water renders ONLY in front of solid terrain (zSurfW <= zBedW + 0.05u) and includes steep waterfalls (nL.z > -0.15f).
     const uint view = uint(waterB.x + 0.5f);
-    const float shallowDepthTol = max(zSurfW * 0.0025f, 1.5f);
-    const bool gameDrewWater = !hasPreWater || (waterCompDiff > 0.0002f) || (zSurfW < zBedW + shallowDepthTol);
-    const bool isWaterPx = (L.a > 1.5f && L.x < 1.0f && zSurfW > 0.5f && zSurfW < zBedW + shallowDepthTol && nL.z > 0.08f && gameDrewWater);
+    const bool inFrontOfBed = (dBed >= 1.0f) || (zSurfW <= zBedW + 0.05f);
+    const bool gameDrewWater = !hasPreWater || (waterCompDiff > 0.0002f) || inFrontOfBed;
+    const bool isWaterPx = (L.a > 1.5f && L.x < 1.0f && zSurfW > 0.5f && inFrontOfBed && nL.z > -0.15f && gameDrewWater);
     // For WaterView=7 continuity diagnostic, keep shallow horizontal L.a > 1.5 pixels active even if dropped!
-    const bool diagDroppedShallow = (view == 7u) && !isWaterPx && (L.a > 1.5f && L.x < 1.0f && zSurfW > 0.5f && zSurfW < zBedW + shallowDepthTol && nL.z > 0.15f);
+    const bool diagDroppedShallow = (view == 7u) && !isWaterPx && (L.a > 1.5f && L.x < 1.0f && zSurfW > 0.5f && inFrontOfBed && nL.z > 0.15f);
     // SM6.9 Wave-coherent early exit: non-water waves exit immediately with zero RayQuery divergence.
     if (!WaveActiveAnyTrue(isWaterPx || diagDroppedShallow)) {
         const float3 bgOut = (view != 0u) ? min(sanitizeWater3(col) * 0.12f, 0.35f.xxx) : sanitizeWater3(col);
@@ -1039,23 +1038,24 @@ void water(uint3 id : SV_DispatchThreadID) {
                     scanlineGapAlarm = (Lu2.a > 1.5f && Lu2.x < 1.0f) || (Ld2.a > 1.5f && Ld2.x < 1.0f);
                 }
             }
+            // Pure World-Space Water Coverage (camera-height and view-distance invariant):
+            // Water is solid physical water wherever world-space depth > 0.35u (no terrain alpha-bleed or camera-height bands!).
             const float3 edgeBg = hasPreWater ? PreWater[id.xy].rgb : game.rgb;
-            const float depthRamp = smoothstep(0.0f, max(zSurfW * 0.008f, 2.0f), rawDepthDiff);
-            const float opticalCov = saturate(1.0f - exp(-effShoreDepth * 0.24f));
-            const float shoreAlpha = (dBed < 1.0f)
-                ? saturate(max(opticalCov, depthRamp * 0.90f) * smoothstep(0.0f, 1.2f, effShoreDepth + rawDepthDiff * 0.65f))
+            const bool isWaterfallPx = (nL.z < 0.65f);
+            const float worldShoreCov = (dBed < 1.0f && !isWaterfallPx)
+                ? smoothstep(0.0f, 0.35f, depthV0)
                 : 1.0f;
-            const float shoreBlendRaw = saturate(shoreAlpha * lerp(0.65f, 1.0f, edgeCov));
-            // Guarantee solid mid-stream continuity (>= 0.18) whenever depthV0 > 2.5u (zero mid-stream dropouts!):
-            const float shoreBlend = (depthV0 > 2.5f) ? max(shoreBlendRaw, 0.18f) : shoreBlendRaw;
+            const float shoreBlend = saturate(worldShoreCov);
             col = lerp(edgeBg, col, shoreBlend);
-            // Daylight Cluster D (img-003 68-77, BUILD-LIST #15): Physical Waterline Split-Surface Meniscus Band
-            // when the camera lens grazes the exact water plane (abs(eyeW.z - p.z) < 14u and wDist < 220u):
-            const float eyeWaterGap = abs(eyeW.z - p.z);
-            if (eyeWaterGap < 14.0f && wDist < 220.0f) {
-                const float meniscusBand = exp(-pow(eyeWaterGap / 3.2f, 2.0f)) * smoothstep(220.0f, 24.0f, wDist);
-                const float3 meniscusTint = lerp(float3(0.012f, 0.024f, 0.026f), farSkyRefl * 0.65f, F);
-                col = lerp(col, meniscusTint, meniscusBand * 0.42f);
+            // Steep waterfall whitewater aeration: replaces conflicting vanilla static waterfall sheets with physical foam:
+            if (isWaterfallPx) {
+                const float fallSlope = saturate((0.65f - nL.z) / 0.65f);
+                const float fallClock = physWorld[0].x > 0.001f ? physWorld[0].x : camPosW.w;
+                const float fallStreak = rawNoise3Grad(float3(wpW.xy * 0.06f, wpW.z * 0.018f + fallClock * 3.2f)).x;
+                const float fallFoam = saturate(fallSlope * (0.55f + 0.65f * fallStreak));
+                const float3 fallLit = (max(ambientAt(float3(0.0f, 0.0f, 1.0f)), 0.08f.xxx) * 0.95f
+                                     + sunColour.rgb * (sunDir.w > 0.5f ? max(sunDir.z, 0.08f) * 0.52f : 0.0f)) * float3(0.94f, 0.97f, 1.00f);
+                col = lerp(col, fallLit, fallFoam * 0.84f);
             }
             // Exact 16-bit horizon merge: at far ocean distances (wDist > 5000u), PreWater[id.xy].rgb holds
             // LightFog.hlsl's exact sky dome + cloud color at that pixel (Hillaire AtmoSkyView / overcast / sunset / night).
@@ -1091,7 +1091,7 @@ void water(uint3 id : SV_DispatchThreadID) {
                 col = shallowDropAlarm ? float3(1.0f, 0.0f, 1.0f)
                                        : float3(saturate(riverFlowSpeed) * 0.32f,
                                                 0.38f + saturate(depthV0 / 120.0f) * 0.58f,
-                                                saturate(shoreAlpha) * 0.46f);
+                                                saturate(shoreBlend) * 0.46f);
             }
         } else {
             // Wave 42 Exact Physical Underwater Snell's Window (48.6 deg critical angle, sin(theta_c) = 1 / 1.333):

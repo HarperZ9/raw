@@ -242,6 +242,31 @@ void cs_snow_deform_step(uint3 dtid : SV_DispatchThreadID)
     state.r = clamp(state.r + totalDeltaH, 0.0f, maxDepthM);
     state.g = saturate(state.g + addedCompact * 0.75f);
 
+    // Bare-ground soil/mud track memory: with no snowpack, footprints still compact wet earth, sand and loam.
+    // Compaction persists in G and springs back slowly (about 4 minutes), faster under rain.
+    if (preStampH <= 0.002f) {
+        float soilCompact = 0.0f;
+        for (uint sIdx2 = 0u; sIdx2 < stampCount; ++sIdx2) {
+            const float4 st2   = gStamps[sIdx2];
+            const float4 meta2 = gStampMeta[sIdx2];
+            if (st2.w <= 1.0e-5f) continue;
+            const float  radM2 = max(st2.z, cellSizeM * 0.5f);
+            const float  asp2  = clamp(meta2.w > 0.0f ? meta2.w : 1.0f, 0.35f, 3.0f);
+            const float2 rel2  = worldXZ - st2.xy;
+            const float  lenCS2 = max(length(meta2.yz), 1.0e-4f);
+            const float2 cs2   = meta2.yz / lenCS2;
+            const float2 lp2   = float2(rel2.x * cs2.x + rel2.y * cs2.y, -rel2.x * cs2.y + rel2.y * cs2.x);
+            const float  nr2   = length(float2(lp2.x / (radM2 * asp2), lp2.y / radM2));
+            if (nr2 < 1.0f) {
+                const float w2 = 1.0f - nr2 * nr2;
+                soilCompact = max(soilCompact, w2 * w2);
+            }
+        }
+        const float wetSoil = saturate(state.b * 1.5f + 0.35f);
+        state.g = saturate(max(state.g, soilCompact * wetSoil));
+        state.g *= exp(-(0.004f + saturate(snowfallMps * 40.0f) * 0.01f) * dtSec);
+    }
+
     // High compaction in freezing weather subtly glazes compacted tracks
     if (localTempC < -2.0f && addedCompact > 0.25f) {
         state.a = saturate(state.a + addedCompact * 0.08f);

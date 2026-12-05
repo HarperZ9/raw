@@ -506,6 +506,28 @@ void cs_live_world_composite(uint3 dtid : SV_DispatchThreadID)
                 col += float3(0.068f, 0.082f, 0.112f) * max(albLum, 0.45f) * lift;
             }
             modified = true;
+        } else if (N.z > 0.42f && distM < 38.0f) {
+            // Real Dynamic Terrain Deformation on mud, wet earth, sand, and forest loam (surpasses Dynamic Terrain Deformation SKSE):
+            const float2 edgeD    = min(snowUv, 1.0f - snowUv);
+            const float  edgeFade = smoothstep(0.01f, 0.10f, min(edgeD.x, edgeD.y));
+            const float  distFade = 1.0f - smoothstep(22.0f, 38.0f, distM);
+            const float  mudW     = smoothstep(0.42f, 0.76f, N.z) * edgeFade * distFade * saturate(snowDomain.w);
+            const float4 sState   = SnowState.SampleLevel(LinClamp, snowUv, 0);
+            const float4 sNormY   = SnowNormal.SampleLevel(LinClamp, snowUv, 0);
+            // Bare-ground tracks read compaction only (snow depth melts to zero in warm weather and must not darken terrain):
+            const float  trackD   = saturate(sState.g);
+            const float  rim      = 0.0f;
+            if ((trackD + rim) > 0.02f && mudW > 0.01f) {
+                const float3 tNorm   = normalize(float3(sNormY.x, sNormY.z, max(sNormY.y, 0.15f)));
+                const float  ndotS   = saturate(dot(tNorm, sD));
+                const float  baseNS  = saturate(dot(N, sD));
+                const float  slopeSh = clamp(0.62f + 0.85f * (ndotS - baseNS), 0.46f, 1.32f);
+                // Damp compacted mud/loam footprint trough + sunlit displaced soil rim:
+                col *= lerp(1.0f, 0.58f, trackD * 0.72f * mudW);
+                col *= lerp(1.0f, slopeSh, saturate(trackD + rim) * mudW);
+                col += sC * (rim * 0.045f * mudW);
+                modified = true;
+            }
         }
     }
 

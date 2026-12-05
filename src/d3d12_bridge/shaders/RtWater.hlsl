@@ -463,9 +463,8 @@ void water(uint3 id : SV_DispatchThreadID) {
                         waveG += obsRip.yz * (0.072f * 0.78f * wakeAmt);
                     }
                 }
-                // Grazing-angle Nyquist normal filter with enhanced weighty rolling gravity-wave slope relief:
-                const float grazingSmooth = smoothstep(0.04f, 0.42f, saturate(v.z));
-                const float normalStrength = isCoastalSea ? lerp(0.56f, 1.08f, grazingSmooth) : lerp(0.36f, 0.78f, grazingSmooth);
+                // Pure world-space gravity-wave normal relief (100% invariant to camera pitch angle v.z!):
+                const float normalStrength = isCoastalSea ? 0.92f : 0.64f;
                 n = normalize(float3(-waveG.x * normalStrength, -waveG.y * normalStrength, 1.0f));
                 // Wave 63 Aperiodic Ricker-Wavelet Actor Wading Displacement (eliminates periodic sin() bullseye rings!):
                 float wakeFoamEnergy = 0.0f;
@@ -507,18 +506,18 @@ void water(uint3 id : SV_DispatchThreadID) {
                     float4 swNorm  = SimWaterNormal.SampleLevel(SimWaterSamp, simUv, 0.0f);
                     if (!all(isfinite(swState))) { swState = 0.0f.xxxx; }
                     if (!all(isfinite(swNorm)))  { swNorm  = float4(0.0f, 0.0f, 1.0f, 0.0f); }
-                    waveHeight3D += clamp(swState.x, -0.65f, 0.65f) * (0.55f * edgeFade);
+                    waveHeight3D += clamp(swState.x, -2.5f, 2.5f) * (1.25f * edgeFade);
                     simFlowVel = swState.yz * edgeFade;
                     const float simSpd = length(simFlowVel);
-                    riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.018f) * edgeFade));
-                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.35f), -0.45f.xx, 0.45f.xx);
-                    const float sweActivity = saturate(length(sweSlope) * 2.2f + abs(swState.x) * 0.30f + simSpd * 0.020f);
-                    const float sweNormWeight = edgeFade * lerp(0.32f, 0.62f, sweActivity);
+                    riverFlowSpeed = saturate(max(riverFlowSpeed, saturate(simSpd * 0.022f) * edgeFade));
+                    const float2 sweSlope = clamp(swNorm.xy / max(swNorm.z, 0.30f), -0.85f.xx, 0.85f.xx);
+                    const float sweActivity = saturate(length(sweSlope) * 2.6f + abs(swState.x) * 0.45f + simSpd * 0.024f);
+                    const float sweNormWeight = edgeFade * lerp(0.55f, 0.95f, sweActivity);
                     n = normalize(float3(n.xy + sweSlope * sweNormWeight, max(n.z, 0.25f)));
-                    // Calibrated lacy foam threshold (prevents blown-out white foam blobs in shallow rivers):
-                    simFoamLive = smoothstep(0.55f, 0.96f, saturate(max(swState.w, swNorm.w * 0.60f))) * edgeFade * 0.48f;
-                    jacobianFold = max(jacobianFold, smoothstep(0.52f, 0.94f, swNorm.w) * edgeFade * 0.32f);
-                    bowHit = max(bowHit, simFoamLive * 0.45f);
+                    // Calibrated lacy foam threshold driven directly by SWE crest-folding & wake advection:
+                    simFoamLive = smoothstep(0.42f, 0.92f, saturate(max(swState.w, swNorm.w * 0.72f))) * edgeFade * 0.68f;
+                    jacobianFold = max(jacobianFold, smoothstep(0.44f, 0.90f, swNorm.w) * edgeFade * 0.48f);
+                    bowHit = max(bowHit, simFoamLive * 0.55f);
                 }
             }
             // Divergence-free analytical pixel-footprint Nyquist normal filter (replaces compute-quad ddx/ddy
@@ -535,9 +534,8 @@ void water(uint3 id : SV_DispatchThreadID) {
             const float2 rr = float2(hash(px, frameIndex * 0.291f + 5.0f), hash(px.yx, frameIndex * 0.733f + 2.0f));
             const float3 o = p + float3(0.0f, 0.0f, max(2.5f + waveHeight3D * 0.45f, 1.0f) + 0.003f * length(p));
 
-            // Wave 33 Crisp Liquid Wave-Normal Reflections (0.74..0.32 relief gives genuine 3D ocean/river wave facets!)
-            const float reflRelief = lerp(0.74f, 0.32f, saturate(wDist / 6500.0f));
-            const float3 nRefl = normalize(lerp(float3(0.0f, 0.0f, 1.0f), n, reflRelief));
+            // Constant physical liquid wave-normal reflection relief (camera-distance independent):
+            const float3 nRefl = normalize(lerp(float3(0.0f, 0.0f, 1.0f), n, 0.72f));
             float3 rd = reflect(-v, nRefl);
             if (rd.z < 0.04f) { rd = normalize(float3(rd.xy, 0.04f)); }
             float3 refl;

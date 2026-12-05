@@ -215,8 +215,8 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         return;
     }
 
-    // 28-step IGN-jittered front-to-back volumetric raymarch through live 3D Navier-Stokes Thermo + Radiance fields.
-    static const uint kSteps = 28u;
+    // 48-step IGN-jittered front-to-back volumetric raymarch through live 3D Navier-Stokes Thermo + Radiance fields:
+    static const uint kSteps = 48u;
     const float spanT = tMax - tEnter;
     const float ds = spanT / float(kSteps);
     const float jit = fireCompIgn(px, domainInvSpanW.w);
@@ -302,12 +302,14 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         // Subtle golden rising sparks/embers strictly inside the active buoyant plume
         const float3 sparkEmit = evalRisingSparks(pAbs, camPosW.w, radLuma, rawSoot, tempK, isSkyPixel, t) * edgeFade;
 
-        const float sigmaSoot = soot * lerp(0.058f, 0.036f, isInt);
-        const float stepOpt = sigmaSoot * ds;
+        const float sigmaSoot = soot * lerp(0.145f, 0.068f, isInt);
+        // Flame self-absorption so hot volumetric flame cores occlude background geometry like real opaque plasma:
+        const float sigmaFlame = (tempK >= 1280.0f) ? (smoothstep(1320.0f, 2100.0f, tempK) * 0.045f) : 0.0f;
+        const float stepOpt = (sigmaSoot + sigmaFlame) * ds;
         const float stepTrans = exp(-stepOpt);
         const float nextTrans = max(trans * stepTrans, minTransFloor);
-        const float effSootAlpha = max(trans - nextTrans, 0.0f);
-        accumSootOpt += stepOpt;
+        const float effSootAlpha = max(trans - nextTrans, 0.0f) * (sigmaSoot / max(sigmaSoot + sigmaFlame, 1.0e-5f));
+        accumSootOpt += sigmaSoot * ds;
 
         const float sunShadowT = saturate(rad.a);
         // Beer-Powder multi-scattering (1 - exp(-2 * opticalDepth)): luminous sunlit upper curls, deep dark shadowed undersides
@@ -316,11 +318,11 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float sunMulti   = pow(max(sunShadowT, 1.0e-5f), 1.65f) * 0.22f * beerPowder;
         const float3 sunLight  = sunKeyCol * (sunDirect + sunMulti) + ambSkyFill * (0.20f + 0.80f * sunShadowT);
 
-        // Glowing burnt-orange smoke undersides from internal 3D Radiance Cascade transitioning to sunlit/charcoal tops
-        const float3 internalBounce = max(rad.rgb, 0.0f.xxx) * float3(1.18f, 0.56f, 0.18f) * (0.38f * edgeFade);
-        const float3 sootScatter = sootAlbedo * sunLight + internalBounce * smoothstep(0.01f, 0.22f, soot);
+        // Glowing burnt-orange smoke undersides from internal 3D Radiance Cascade transitioning to dark charcoal billows
+        const float3 internalBounce = max(rad.rgb, 0.0f.xxx) * float3(1.22f, 0.54f, 0.16f) * (0.72f * edgeFade);
+        const float3 sootScatter = sootAlbedo * sunLight + internalBounce * smoothstep(0.008f, 0.18f, soot);
 
-        const float3 stepRgb = trans * ((flameEmit + sparkEmit) * (ds * 0.062f)) + sootScatter * effSootAlpha;
+        const float3 stepRgb = trans * ((flameEmit + sparkEmit) * (ds * 0.075f)) + sootScatter * effSootAlpha;
         if (!any(isnan(stepRgb)) && !any(isinf(stepRgb))) {
             accumRgb += max(stepRgb, 0.0f.xxx);
         }

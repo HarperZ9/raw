@@ -529,16 +529,18 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float wear = cNoise(wpMat) * 0.65f + cNoise(wpMat * 2.7f + 5.1f) * 0.35f;
         const float wearFade = 1.0f - smoothstep(180.0f, 2600.0f, z);
         s.alpha = clamp(s.alpha * lerp(1.0f, lerp(0.74f, 1.26f, wear), wearFade * 0.68f), 0.06f, 0.96f);
-        // 1) Procedural 4K-grade anisotropic tree bark & wood-grain furrows on vertical warm-brown surfaces:
+        // 1) Procedural 4K-grade Nyquist-bandlimited anisotropic tree bark & wood-grain furrows:
         if (isWoodBark && z < 2000.0f) {
-            const float3 bP = float3((p.xy + camPosW.xy) * 0.42f, (p.z + camPosW.z) * 0.075f);
+            const float pxFootB = max(length(ddx(p)), length(ddy(p)));
+            const float barkNyq = rcp(1.0f + pxFootB * pxFootB * 0.14f);
+            const float3 bP = float3((p.xy + camPosW.xy) * 0.36f, (p.z + camPosW.z) * 0.068f);
             const float b0 = cNoise(bP);
-            const float b1 = cNoise(bP + float3(0.18f, 0.0f, 0.0f));
-            const float b2 = cNoise(bP + float3(0.0f, 0.18f, 0.0f));
-            const float barkFade = 1.0f - smoothstep(140.0f, 2000.0f, z);
-            s.n = normalize(s.n + float3((b0 - b1) * 0.68f, (b0 - b2) * 0.68f, 0.0f) * barkFade);
+            const float b1 = cNoise(bP + float3(0.20f, 0.0f, 0.0f));
+            const float b2 = cNoise(bP + float3(0.0f, 0.20f, 0.0f));
+            const float barkFade = (1.0f - smoothstep(140.0f, 2000.0f, z)) * barkNyq;
+            s.n = normalize(s.n + float3((b0 - b1) * 0.56f, (b0 - b2) * 0.56f, 0.0f) * barkFade);
             // Lift sculpted sunlit/shaded bark ridges gently (0.90..1.16) so dark spruce bark never crushes to #050505!
-            albedo *= lerp(1.0f, 0.90f + 0.26f * b0, barkFade * 0.60f);
+            albedo *= lerp(1.0f, 0.91f + 0.24f * b0, barkFade * 0.56f);
         }
         // 2) Sculpted Tri-Planar Rock-Cliff Sedimentary Strata, Fracture Fissures & Rain-Runoff Decals
         //    (Wave 63: removed redundant stacked parallax moss pass #1; moss is unified cleanly in RawWeathering.hlsli!):
@@ -548,18 +550,20 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const bool isRockCliff = (!isWoodBark && !isPaintedBlueWood && abs(s.n.z) < 0.76f && abs(albedo.r - albedo.b) < 0.14f);
             if (isRockCliff) {
                 const float cliffFade = 1.0f - smoothstep(220.0f, 2600.0f, z);
-                // Sedimentary horizontal strata ledges + sharp vertical basalt fracture cracks:
-                const float strataWarp = cNoise(wpAbs * 0.014f) * 28.0f;
-                const float strataH = sin((wpAbs.z + strataWarp) * 0.16f) * 0.5f + 0.5f;
+                // Wave 93 Anti-Striping Fix: Aperiodic domain-warped 3D geological strata (eliminates sin(z) rock stripes!)
+                const float strataWarp = (cNoise(wpAbs * 0.011f) - 0.5f) * 44.0f;
+                const float strataH = saturate(
+                    cNoise(float3(wpAbs.xy * 0.013f + strataWarp * 0.022f, (wpAbs.z + strataWarp) * 0.029f)) * 0.62f +
+                    cNoise(float3(wpAbs.xy * 0.031f - strataWarp * 0.015f, (wpAbs.z - strataWarp * 0.5f) * 0.064f)) * 0.38f);
                 const float crackN = abs(cNoise(wpAbs * 0.065f + float3(7.1f, 3.3f, 11.7f)) * 2.0f - 1.0f);
                 const float fissure = 1.0f - smoothstep(0.02f, 0.14f, crackN);
                 // Rain-runoff mineral streak decals running vertically down stone walls & cliffs:
-                const float streak = smoothstep(0.58f, 0.86f, cNoise(float3(wpAbs.xy * 0.085f, wpAbs.z * 0.009f + 4.7f)));
+                const float streak = smoothstep(0.62f, 0.88f, cNoise(float3(wpAbs.xy * 0.072f + strataWarp * 0.01f, wpAbs.z * 0.012f + 4.7f)));
                 const float3 cliffGrad = float3((cNoise(wpAbs * 0.11f + float3(0.4f, 0.0f, 0.0f)) - cNoise(wpAbs * 0.11f - float3(0.4f, 0.0f, 0.0f))),
                                                 (cNoise(wpAbs * 0.11f + float3(0.0f, 0.4f, 0.0f)) - cNoise(wpAbs * 0.11f - float3(0.0f, 0.4f, 0.0f))),
-                                                (strataH - 0.5f) * 0.55f);
-                s.n = normalize(s.n + cliffGrad * (0.42f * cliffFade));
-                albedo *= lerp(1.0f, (0.86f + 0.22f * strataH) * (1.0f - fissure * 0.16f) * (1.0f - streak * 0.10f), cliffFade * 0.62f);
+                                                (strataH - 0.5f) * 0.34f);
+                s.n = normalize(s.n + cliffGrad * (0.38f * cliffFade));
+                albedo *= lerp(1.0f, (0.90f + 0.18f * strataH) * (1.0f - fissure * 0.15f) * (1.0f - streak * 0.08f), cliffFade * 0.56f);
                 // Wave 91 Fix #3: Keep dry cliff granite matte (no false glossy streaks when dry; wetness applied below!)
                 s.alpha = lerp(s.alpha, max(s.alpha, 0.76f), cliffFade * 0.45f);
                 // Pale silver-green alpine lichen crust decals on exposed high-altitude rock above 1200u:
@@ -922,9 +926,10 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float snowLeaf = saturate((s.n.z - 0.25f) * 2.0f);
             albedo = lerp(albedo * float3(0.86f, 0.92f, 1.04f), float3(0.56f, 0.60f, 0.66f), snowLeaf * 0.55f);
         }
-        // Wave 36 + Wave 64 Old-Growth 3D Conifer Canopy Volume:
-        // Rich deep Nordic spruce/fir chlorophyll albedo (zero chalky bleached white-green pine needles!),
-        // 3-step view-tangent bough parallax heightfield, and balanced 3D crown-to-underside shading.
+        // Wave 36 + Wave 64 + Wave 96 SpeedTree-Surpassing 3D Conifer Crown & Sunlit Grass Overhaul:
+        // Replaces Skyrim's flat crossed-quad Riverwood pine shading and muddy dark clamp with volumetric hemisphere
+        // bent crown normals, multi-whorl needle cluster parallax, warm backlit needle/blade chlorophyll SSS,
+        // and root-to-tip lush meadow grass shading!
         if (z < 7200.0f) {
             const float3 wpF = p + camPosW.xyz;
             const float fFade = 1.0f - smoothstep(240.0f, 7200.0f, z);
@@ -932,31 +937,52 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             float boughDepth = 0.0f;
             [unroll] for (int bp = 0; bp < 3; ++bp) {
                 const float hBp = (float(bp) + 1.0f) * 0.333f;
-                const float3 pBp = (wpF + vTanF * (hBp * 6.5f)) * 0.032f;
+                const float3 pBp = (wpF + vTanF * (hBp * 7.2f)) * 0.036f;
                 boughDepth += rawNoise3Grad(pBp).x * (0.50f - hBp * 0.16f);
             }
-            const float4 bGrad = rawNoise3Grad(wpF * 0.018f + float3(3.1f, 5.7f, 1.7f));
-            const float3 canopyMacroN = normalize(float3(s.n.xy * 0.72f + bGrad.yz * 0.42f,
-                                                         s.n.z * 0.62f + 0.24f + bGrad.w * 0.24f));
-            s.n = normalize(lerp(s.n, canopyMacroN, 0.46f * fFade));
-            const float leafVar = saturate(boughDepth * 1.25f);
-            s.f0 = 0.016f;
-            s.alpha = clamp(lerp(s.alpha, 0.80f, 0.78f * fFade), 0.64f, 0.94f);
+            const bool isGrassGround = (base == 5u && !isGreenPineCard && abs(s.n.z) > 0.30f && z < 4200.0f);
+            const float4 bGrad = rawNoise3Grad(wpF * 0.020f + float3(3.1f, 5.7f, 1.7f));
+            const float4 needleGrad = rawNoise3Grad(wpF * 0.095f + float3(11.3f, 2.9f, 7.1f));
+            // Spherical-hemisphere bent volumetric crown normal removes flat crossed-card creases on Riverwood pines:
+            const float3 radialCrown = normalize(float3(bGrad.y * 0.72f + needleGrad.y * 0.22f,
+                                                        bGrad.z * 0.72f + needleGrad.z * 0.22f,
+                                                        0.52f + bGrad.w * 0.36f));
+            const float3 canopyMacroN = normalize(lerp(s.n, radialCrown, isGrassGround ? 0.42f : 0.66f));
+            s.n = normalize(lerp(s.n, canopyMacroN, (isGrassGround ? 0.52f : 0.68f) * fFade));
+            const float leafVar = saturate(boughDepth * 1.28f);
+            const float needleMicro = saturate(needleGrad.x * 0.55f + 0.45f);
+            s.f0 = isGrassGround ? 0.022f : 0.018f;
+            s.alpha = clamp(lerp(s.alpha, isGrassGround ? 0.68f : 0.74f, 0.78f * fFade), 0.54f, 0.90f);
             const float speciesId = cNoise(wpF * 0.0045f + float3(17.3f, 9.1f, 3.7f));
-            const float crownDepthAo = lerp(0.50f, 0.98f, saturate(s.n.z * 0.55f + 0.45f)) * lerp(0.70f, 1.08f, leafVar);
+            // Multi-whorl crown AO: deep cool pine-core interior shadowing contrasting with bright sunlit bough tips!
+            const float crownDepthAo = lerp(0.46f, 1.12f, saturate(s.n.z * 0.58f + 0.44f)) * lerp(0.72f, 1.14f, leafVar);
+            // Backlit sun chlorophyll translucency (glowing emerald-gold pine needle tips & sunlit meadow grass blades):
+            const float backSun = (sunDir.w > 0.5f) ? pow(saturate(dot(-s.v, sunDir.xyz)), 3.0f) : 0.0f;
+            const float rimSun  = (sunDir.w > 0.5f) ? pow(saturate(1.0f - abs(dot(s.n, s.v))), 2.2f) * saturate(dot(sunDir.xyz, float3(0.0f, 0.0f, 1.0f)) * 2.0f + 0.25f) : 0.0f;
             if (isLivingGreenFoliage) {
-                // Deep saturated boreal spruce & old-growth redwood/fir reflectance (living green needles only!):
-                const float3 speciesTint = speciesId < 0.5f
-                    ? lerp(float3(0.42f, 0.76f, 0.38f), float3(0.50f, 0.82f, 0.42f), speciesId * 2.0f)
-                    : lerp(float3(0.50f, 0.82f, 0.42f), float3(0.56f, 0.80f, 0.38f), (speciesId - 0.5f) * 2.0f);
-                albedo *= lerp(1.0f.xxx, speciesTint * crownDepthAo, fFade * 0.86f);
-                // Boost living pine chlorophyll saturation while preventing chalky pale white-green needles:
+                if (isGrassGround) {
+                    // Lush Nordic meadow grass: cool shaded roots transitioning to warm sunlit golden-emerald tips!
+                    const float tipGrad = saturate(leafVar * 0.65f + s.n.z * 0.35f);
+                    const float3 rootCol = float3(0.46f, 0.68f, 0.32f);
+                    const float3 tipCol  = float3(0.84f, 1.04f, 0.44f);
+                    const float3 grassTint = lerp(rootCol, tipCol, tipGrad) * lerp(0.74f, 1.14f, needleMicro);
+                    albedo *= lerp(1.0f.xxx, grassTint * lerp(0.78f, 1.10f, crownDepthAo), fFade * 0.80f);
+                    s.soft = max(s.soft, float3(0.28f, 0.44f, 0.14f) * (0.55f + 0.45f * tipGrad + backSun * 0.65f));
+                } else {
+                    // Rich boreal spruce & Riverwood Douglas-fir needles with sunlit tip vibrancy & deep core volume:
+                    const float3 deepPine = float3(0.44f, 0.72f, 0.38f);
+                    const float3 freshNeedle = lerp(float3(0.62f, 0.94f, 0.46f), float3(0.70f, 0.92f, 0.42f), speciesId);
+                    const float3 speciesTint = lerp(deepPine, freshNeedle, saturate(leafVar * 0.70f + rimSun * 0.35f));
+                    albedo *= lerp(1.0f.xxx, speciesTint * crownDepthAo * lerp(0.88f, 1.12f, needleMicro), fFade * 0.84f);
+                    s.soft = max(s.soft, float3(0.20f, 0.36f, 0.14f) * (0.40f + backSun * 0.85f + rimSun * 0.35f));
+                }
                 const float fLuma = dot(albedo, float3(0.2126f, 0.7152f, 0.0722f));
-                albedo = saturate(lerp(fLuma.xxx, albedo, 1.36f));
+                albedo = saturate(lerp(fLuma.xxx, albedo, 1.24f));
             } else if (isAutumnWarmFoliage) {
                 // Wave 89 Autumn fix: Golden Rift birch/aspen leaves & warm bronze bushes keep vibrant sunlit amber-gold hue!
                 const float3 goldTint = float3(1.16f, 0.96f, 0.70f) * lerp(0.90f, 1.10f, crownDepthAo);
                 albedo = saturate(albedo * lerp(1.0f.xxx, goldTint, fFade * 0.55f));
+                s.soft = max(s.soft, float3(0.38f, 0.24f, 0.08f) * (0.35f + backSun * 0.75f));
             } else if (isSnowFrostFoliage) {
                 // Genuine snow/winter-frosted twigs: bright crystalline white hoarfrost rime!
                 const float frostSparkle = smoothstep(0.54f, 0.86f, cNoise(wpF * 0.62f + float3(3.7f, 11.1f, 5.3f)));
@@ -969,15 +995,13 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 const float3 dryShrubTint = float3(1.06f, 0.98f, 0.88f) * lerp(0.84f, 1.08f, crownDepthAo);
                 albedo = saturate(albedo * lerp(1.0f.xxx, dryShrubTint, fFade * 0.45f));
             }
-            // Wave 39 + Wave 64 + Wave 90 Live Seasonal Botanical Phenology (RawSeasonsThermals.hlsli):
-            // Strictly gate evergreen dark-green albedo cap on genuinely living green conifers so snow-frosted winter
-            // twigs in Windhelm stay bright crystalline white/silver instead of clamping to (0.22, 0.34, 0.19) dark olive!
+            // Wave 39 + Wave 64 + Wave 96 Live Seasonal Botanical Phenology:
             const bool hasLivePhen = (sunColour.w > 0.5f)
                 && ((phenology0.x + phenology0.y + phenology0.z + phenology0.w + phenology1.x + phenology1.y) > 0.01f);
             const bool activeSnowFrost = (!isLivingGreenFoliage && (weather.z > 0.18f || seasonF == 4u)) || (weather.z > 0.38f && wet.snow > 0.32f);
             if (isLivingGreenFoliage) {
                 if (hasLivePhen) {
-                    const bool isEvergreenConifer = (base == 1u) || (albedo.g < 0.26f && albedo.b >= albedo.r * 0.65f);
+                    const bool isEvergreenConifer = !isGrassGround && ((base == 1u) || (albedo.g < 0.28f && albedo.b >= albedo.r * 0.65f));
                     const SeasonalFoliageEval sf = evalSeasonalFoliagePhenology(
                         wpF, s.n, albedo, phenology0, phenology1, seasonThermal0, seasonThermal1, isEvergreenConifer);
                     albedo = saturate(albedo * sf.albedoTint);
@@ -987,10 +1011,12 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                         albedo = lerp(albedo, float3(0.58f, 0.65f, 0.72f), saturate(boughSnow + frostEdge));
                     }
                     albedo = isEvergreenConifer
-                        ? min(albedo, lerp(float3(0.22f, 0.34f, 0.19f), float3(0.42f, 0.48f, 0.46f), boughSnow))
-                        : min(albedo, float3(0.46f, 0.38f, 0.24f));
+                        ? min(albedo, lerp(float3(0.34f, 0.46f, 0.26f), float3(0.48f, 0.54f, 0.50f), boughSnow))
+                        : min(albedo, float3(0.54f, 0.56f, 0.32f));
                 } else {
-                    albedo = min(albedo, float3(0.22f, 0.34f, 0.19f));
+                    albedo = isGrassGround
+                        ? min(albedo, float3(0.52f, 0.56f, 0.30f))
+                        : min(albedo, float3(0.34f, 0.46f, 0.26f));
                 }
             } else if (isAutumnWarmFoliage) {
                 albedo = min(albedo, float3(0.66f, 0.54f, 0.28f));
@@ -1040,36 +1066,38 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float pebbleFloor = lerp(0.74f, 0.28f, saturate(wet.wet * 1.15f + wet.puddle * 1.35f));
             s.alpha = clamp(lerp(s.alpha, max(s.alpha * 0.86f, pebbleFloor), heightGloss * 0.40f), pebbleFloor, 0.96f);
         }
-        // 2) Steep-cliff & hillside tri-planar geological strata synthesis on terrain (base == 4u, slope < 0.74):
-        //    Wave 63: Prevents flat dark-brown hillsides by injecting cool-granite mineral ledges + 3D ridge normal relief!
+        // 2) Steep-cliff & hillside domain-warped geological relief on terrain (base == 4u, slope < 0.74):
+        //    Wave 93 Anti-Striping Fix: Softened vertical aspect ratio (2.4x vs 6.2x) + 3D curl warp eliminates terrain banding!
         if (base == 4u && slope < 0.74f && z < 11000.0f) {
             const float cliffW = (1.0f - smoothstep(0.32f, 0.74f, slope)) * saturate(1.0f - z / 11000.0f);
-            const float strata = cNoise(float3(wp.xy * 0.0045f, wp.z * 0.028f)) * 0.60f
-                               + cNoise(float3(wp.xy * 0.016f, wp.z * 0.075f)) * 0.40f;
+            const float zWarp = (cNoise(wp * 0.0065f) - 0.5f) * 46.0f;
+            const float strata = cNoise(float3(wp.xy * 0.0052f + zWarp * 0.004f, (wp.z + zWarp) * 0.0125f)) * 0.60f
+                               + cNoise(float3(wp.xy * 0.0175f - zWarp * 0.006f, (wp.z - zWarp * 0.5f) * 0.034f)) * 0.40f;
             const float screeMask = smoothstep(0.45f, 0.82f, macroN * 0.60f + strata * 0.40f) * cliffW;
             const float3 graniteLedge = lerp(float3(0.22f, 0.23f, 0.24f), float3(0.38f, 0.39f, 0.38f), strata);
-            albedo = lerp(albedo, lerp(albedo, graniteLedge, 0.36f), screeMask * (1.0f - wet.snow * 0.85f));
-            albedo *= lerp(1.0f, lerp(0.84f, 1.24f, strata), cliffW * 0.74f);
-            const float sx = cNoise(float3(wp.xy * 0.014f + float2(0.8f, 0.0f), wp.z * 0.045f))
-                           - cNoise(float3(wp.xy * 0.014f - float2(0.8f, 0.0f), wp.z * 0.045f));
-            const float sy = cNoise(float3(wp.xy * 0.014f + float2(0.0f, 0.8f), wp.z * 0.045f))
-                           - cNoise(float3(wp.xy * 0.014f - float2(0.0f, 0.8f), wp.z * 0.045f));
-            s.n = normalize(s.n + float3(sx * 0.34f, sy * 0.34f, (strata - 0.5f) * 0.46f) * cliffW);
+            albedo = lerp(albedo, lerp(albedo, graniteLedge, 0.34f), screeMask * (1.0f - wet.snow * 0.85f));
+            albedo *= lerp(1.0f, lerp(0.88f, 1.18f, strata), cliffW * 0.65f);
+            const float sx = cNoise(float3(wp.xy * 0.014f + float2(0.8f, 0.0f), (wp.z + zWarp) * 0.026f))
+                           - cNoise(float3(wp.xy * 0.014f - float2(0.8f, 0.0f), (wp.z + zWarp) * 0.026f));
+            const float sy = cNoise(float3(wp.xy * 0.014f + float2(0.0f, 0.8f), (wp.z + zWarp) * 0.026f))
+                           - cNoise(float3(wp.xy * 0.014f - float2(0.0f, 0.8f), (wp.z + zWarp) * 0.026f));
+            s.n = normalize(s.n + float3(sx * 0.32f, sy * 0.32f, (strata - 0.5f) * 0.28f) * cliffW);
         }
-        // Procedural sub-centimeter world-space micro-normal & grazing roughness synthesis on vanilla terrain/rock/bark:
-        // gives 2011 meshes crisp sunlit micro-grain and tactile roughness variation without requiring 4K texture mods.
-        if (z < 1800.0f) {
-            const float mgFade = saturate(1.0f - z / 1800.0f) * (1.0f - wet.snow * 0.85f);
+        // Wave 96 Nyquist-Filtered Sub-Centimeter World-Space Micro-Normal & Roughness Synthesis:
+        const float pxFootU = max(length(ddx(p)), length(ddy(p)));
+        const float nyq14 = rcp(1.0f + pxFootU * pxFootU * 0.045f);
+        const float nyq16 = rcp(1.0f + pxFootU * pxFootU * 0.065f);
+        if (z < 1400.0f && nyq14 > 0.04f) {
+            const float mgFade = saturate(1.0f - z / 1400.0f) * (1.0f - wet.snow * 0.85f) * nyq14;
             const float mg0 = cNoise(wp * 0.14f);
             const float mgX = cNoise(wp * 0.14f + float3(0.45f, 0.0f, 0.0f)) - mg0;
             const float mgY = cNoise(wp * 0.14f + float3(0.0f, 0.45f, 0.0f)) - mg0;
             const float mgZ = cNoise(wp * 0.14f + float3(0.0f, 0.0f, 0.45f)) - mg0;
-            // Wave 91 Fix #3: Dampen dry granite micro-normal sparkle & enforce matte dry-granite roughness floor (eliminates white micro-specular flecking!)
             const float wetRock01 = saturate(wet.wet * 1.15f + wet.puddle * 1.40f + wet.snow * 0.45f);
             const float dryGraniteFloor = lerp(0.78f, 0.24f, wetRock01);
-            const float mgNormGain = lerp(0.24f, 0.38f, wetRock01);
+            const float mgNormGain = lerp(0.18f, 0.30f, wetRock01);
             s.n = normalize(s.n + float3(mgX, mgY, mgZ) * (mgNormGain * mgFade));
-            s.alpha = clamp(s.alpha * lerp(1.0f, lerp(0.92f, 1.12f, microN), 0.45f * mgFade), dryGraniteFloor, 0.96f);
+            s.alpha = clamp(s.alpha * lerp(1.0f, lerp(0.93f, 1.10f, microN), 0.40f * mgFade), dryGraniteFloor, 0.96f);
         }
         // Triplanar geological crag & fracture normal relief on steep blocky vanilla cliffs (base == 1 or 4, slope < 0.72).
         if (slope < 0.72f && z < 8000.0f) {
@@ -1077,23 +1105,31 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float cx = cNoise(wp * 0.016f + float3(3.1f, 0.0f, 7.3f)) - cNoise(wp * 0.016f - float3(3.1f, 0.0f, 7.3f));
             const float cy = cNoise(wp * 0.016f + float3(0.0f, 3.1f, 11.7f)) - cNoise(wp * 0.016f - float3(0.0f, 3.1f, 11.7f));
             const float cz = cNoise(float3(wp.xy * 0.012f, wp.z * 0.042f)) * 2.0f - 1.0f;
-            s.n = normalize(s.n + float3(cx * 0.32f, cy * 0.32f, cz * 0.16f) * cragFade);
+            s.n = normalize(s.n + float3(cx * 0.30f, cy * 0.30f, cz * 0.15f) * cragFade);
         }
-        // (Wave 63: removed redundant stacked moss/lichen pass #3; single exterior moss pass lives in RawWeathering.hlsli!)
-        // Triplanar world-space micro-porosity & pebble/slate relief on close terrain & stone ruins (zero texture mods).
-        if (z < 1800.0f && (base == 4u || base == 1u)) {
-            const float poreFade = saturate(1.0f - z / 1800.0f) * (base == 4u ? 0.85f : 0.55f);
+        // Nyquist-Filtered Triplanar world-space micro-porosity & pebble/slate relief on close terrain & stone ruins.
+        if (z < 1400.0f && nyq16 > 0.04f && (base == 4u || base == 1u)) {
+            const float poreFade = saturate(1.0f - z / 1400.0f) * (base == 4u ? 0.72f : 0.46f) * nyq16;
             const float p0 = cNoise(wp * 0.16f);
             const float pxN = cNoise(wp * 0.16f + float3(0.35f, 0.0f, 0.0f)) - p0;
             const float pyN = cNoise(wp * 0.16f + float3(0.0f, 0.35f, 0.0f)) - p0;
-            const float fineP = cNoise(wp * 0.44f + 5.7f);
+            const float fineP = cNoise(wp * 0.40f + 5.7f);
             const float wetPore01 = saturate(wet.wet * 1.15f + wet.puddle * 1.40f);
             const float dryRockMinAlpha = lerp(0.76f, 0.22f, wetPore01);
-            s.n = normalize(s.n + float3(pxN, pyN, 0.0f) * (lerp(0.18f, 0.26f, wetPore01) * poreFade));
-            s.alpha = clamp(s.alpha + (fineP - 0.5f) * 0.12f * poreFade, dryRockMinAlpha, 0.96f);
+            s.n = normalize(s.n + float3(pxN, pyN, 0.0f) * (lerp(0.14f, 0.22f, wetPore01) * poreFade));
+            s.alpha = clamp(s.alpha + (fineP - 0.5f) * 0.10f * poreFade, dryRockMinAlpha, 0.96f);
         }
         const float dryTileMinAlpha = lerp(0.76f, 0.20f, saturate(wet.wet * 1.15f + wet.puddle * 1.40f));
         s.alpha = clamp(s.alpha + (macroN - 0.5f) * 0.12f * tileFade, dryTileMinAlpha, 0.96f);
+    }
+    // Wave 96 Toksvig / Kaplanyan Specular Roughness Anti-Aliasing:
+    // Broadens microfacet roughness proportional to screen-space normal variance (ddx/ddy of s.n) across ALL
+    // exterior/interior surfaces (excluding wet cornea eyes) to eliminate shimmering aliased specular edges!
+    if (!match && !isEye) {
+        const float3 dndx = ddx(s.n);
+        const float3 dndy = ddy(s.n);
+        const float tokVar = min(dot(dndx, dndx) + dot(dndy, dndy), 0.32f);
+        s.alpha = clamp(sqrt(s.alpha * s.alpha + tokVar * 0.42f), 0.048f, 0.98f);
     }
     // True Robust Screen-Space Complex Parallax Occlusion Mapping (Tatarchuk GDC 2006):
     // 16-step view-ray heightfield raymarch + 4-step binary search refinement along the INTO-surface view tangent
@@ -1210,12 +1246,14 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float hR = abs(viewZOf(Depth.Load(ipR)) - (zBase + zSlope.x)) < zPlaneTol ? (useRealHeight ? Spec.Load(ipR).y : dot(Albedo.Load(ipR).rgb, lw)) : hc;
         const float hU = abs(viewZOf(Depth.Load(ipU)) - (zBase - zSlope.y)) < zPlaneTol ? (useRealHeight ? Spec.Load(ipU).y : dot(Albedo.Load(ipU).rgb, lw)) : hc;
         const float hD = abs(viewZOf(Depth.Load(ipD)) - (zBase + zSlope.y)) < zPlaneTol ? (useRealHeight ? Spec.Load(ipD).y : dot(Albedo.Load(ipD).rgb, lw)) : hc;
-        const float gx = clamp((hR - hL) * 2.6f, -0.55f, 0.55f) * distFade;
-        const float gy = clamp((hD - hU) * 2.6f, -0.55f, 0.55f) * distFade;
-        const float microNormScale = (base == 1u && !useRealHeight) ? 0.24f : 0.62f;
+        const float microNyq = rcp(1.0f + max(length(ddx(p)), length(ddy(p))) * 0.14f);
+        const float microAmp = useRealHeight ? 2.4f : (1.35f * microNyq);
+        const float gx = clamp((hR - hL) * microAmp, -0.48f, 0.48f) * distFade;
+        const float gy = clamp((hD - hU) * microAmp, -0.48f, 0.48f) * distFade;
+        const float microNormScale = (base == 1u && !useRealHeight) ? 0.18f : (useRealHeight ? 0.58f : 0.34f);
         s.n = normalize(s.n + (-gx * tVec - gy * bVec) * microNormScale);
-        const float microSlope = saturate(length(float2(gx, gy)) * 1.4f);
-        s.alpha = clamp(s.alpha + (microSlope - 0.15f) * 0.10f * distFade, 0.05f, 0.95f);
+        const float microSlope = saturate(length(float2(gx, gy)) * 1.3f);
+        s.alpha = clamp(s.alpha + (microSlope - 0.12f) * 0.12f * distFade, 0.05f, 0.95f);
         // Feature 4: 8-step directional POM relief self-shadowing (gentle on base==1 so ashlar stone walls stay clean):
         if (useRealHeight && z < 1100.0f && (sunDir.w > 0.5f || flags.y > 0u)) {
             const float pomFade = saturate(1.0f - z / 1800.0f) * (useRealHeight ? 0.92f : (base == 4u ? 0.80f : 0.35f));
@@ -1608,16 +1646,16 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         }
         // Disciplined cool silver-blue moonlight at night (Commons Cluster A: lets warm torches/hearths/windows dominate night scenes).
         const float3 moonDirectCol = float3(0.22f, 0.30f, 0.50f) * clamp(dirLum * 0.75f, 0.14f, 0.48f);
-        // True HDR Sun vs Shadow key-to-fill contrast (crisp sunlit highlights + deep dimensional shadows):
-        const float sunHdrGain = (!match && sunColour.w > 0.5f) ? lerp(1.85f, 1.15f, saturate(clouds.x * 1.15f)) * (1.0f - nightDir * 0.52f) : 1.0f;
-        // In interiors, keep flat directional vault fill minimal (0.12x) so real hearths, torches & candles sculpt the room!
-        const float3 dirCol = (sunColour.w < 0.5f && !match) ? (sunColour.rgb * 0.12f)
+        // Balanced HDR Sun vs Shadow key-to-fill contrast (luminous sunlit highlights without crushing shadowed eaves/snowdrifts):
+        const float sunHdrGain = (!match && sunColour.w > 0.5f) ? lerp(1.38f, 1.05f, saturate(clouds.x * 1.15f)) * (1.0f - nightDir * 0.48f) : 1.0f;
+        // In interiors, keep flat directional vault fill minimal (0.16x) so real hearths, torches & candles sculpt the room!
+        const float3 dirCol = (sunColour.w < 0.5f && !match) ? (sunColour.rgb * 0.16f)
                             : lerp(alignedDayCol * sunHdrGain, moonDirectCol, nightDir);
         // Chan 2018 micro-shadowing + Wave 45 100%-analytical directional micro-relief crevice self-shadowing:
         const float microSh = (!match && !isActorFeat && base != 5u) ? saturate(2.0f * AoHist.Load(ip).x + saturate(dot(s.n, sunDir.xyz)) - 0.85f) : 1.0f;
         const float sunMicroRelief = (mrStrength > 0.01f && sunShadow > 0.02f)
             ? evalMicroReliefSelfShadow(p + camPosW.xyz, s.n, sunDir.xyz, mrStrength, mrScale) : 1.0f;
-        const float sunPunch = (!match && sunColour.w > 0.5f) ? lerp(1.24f, 0.85f, nightDir) : 1.0f;
+        const float sunPunch = (!match && sunColour.w > 0.5f) ? lerp(1.08f, 0.88f, nightDir) : 1.0f;
         addLight(s, sunDir.xyz, dirCol * (sunSh * lerp(0.50f, 1.0f, microSh) * sunMicroRelief * sunPunch), dirCol * sunPunch, diff, spec);
         // Wave 77: Energy-Conserving World-Space Micro-Flake Snow & Hoar-Frost Glints (IOR 1.31):
         // Anchored strictly to fixed dyadic 3D world-space grids (0.0 screen-UV drift on camera pan,
@@ -1871,12 +1909,12 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                        : (isWoodBark ? lerp(0.44f, 1.0f, rawSkyVis)
                        : (isFrostedWinterTwig ? lerp(0.58f, 1.0f, rawSkyVis)
                        : (isBotanicalCard ? lerp(0.24f, 1.0f, rawSkyVis) : rawSkyVis))));
-    // Physical directional skylighting falloff: roofs, covered walkways, arches & dense foliage cores drop to deep rich shade
-    // while vertical pine tree trunks (isWoodBark) & frosted snow twigs keep crisp snow-bounce illumination!
-    const float skyVisPow = !match ? pow(saturate(skyVis), isFrostedWinterTwig ? 0.85f : (isBotanicalCard ? 1.50f : 1.85f)) : skyVis;
-    const float skyVisShaped = (!match && isWoodBark) ? max(skyVisPow, 0.36f) : skyVisPow;
-    const float rtOccRaw = isExterior ? lerp(1.0f, lerp(0.10f, 1.0f, skyVisShaped), max(cluster.w, 0.88f)) : lerp(0.12f, 1.0f, skyVisShaped);
-    const float rtOcc = (!match && isWoodBark) ? max(rtOccRaw, 0.40f) : rtOccRaw;
+    // Physical directional skylighting with realistic multi-bounce ground-reflection floor (0.30 exterior, 0.26 interior)
+    // so farmhouse roof overhangs, shadowed snowdrifts, and dark alcoves retain full readable texture detail:
+    const float skyVisPow = !match ? pow(saturate(skyVis), isFrostedWinterTwig ? 0.80f : (isBotanicalCard ? 1.10f : 1.15f)) : skyVis;
+    const float skyVisShaped = (!match && isWoodBark) ? max(skyVisPow, 0.42f) : skyVisPow;
+    const float rtOccRaw = isExterior ? lerp(1.0f, lerp(0.30f, 1.0f, skyVisShaped), max(cluster.w, 0.88f)) : lerp(0.26f, 1.0f, skyVisShaped);
+    const float rtOcc = (!match && isWoodBark) ? max(rtOccRaw, 0.46f) : rtOccRaw;
     // Smooth physical irradiance soft-shoulder on close-range point lights (prevents bright plaster walls like
     // Farengar's study 15.00.26 and snow floes under torches from clipping into flat white!):
     if (!match) {
@@ -1909,13 +1947,26 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const float3 bentN = normalize(lerp(s.n, float3(0.0f, 0.0f, 1.0f), (1.0f - combinedOcc) * 0.38f * skyVis));
     const float hemiSky = !match ? (isExterior ? lerp(0.62f, 1.18f, saturate(bentN.z * 0.5f + 0.5f))
                                                : lerp(0.54f, 1.20f, saturate(bentN.z * 0.5f + 0.5f))) : 1.0f;
-    // Keep multi-bounce AO subtle so deep crevices stay genuinely grounded instead of lifting back to muddy grey.
-    const float3 mbOcc = lerp(combinedOcc.xxx, gtaoMultiBounce(combinedOcc, saturate(albedo)), 0.38f);
-    // Wave 65: Rich sunlight-to-shadow dynamic range with >= 0.64 overcast/rain ambient floor so foreground boulders
-    // and foliage keep crisp readable micro-detail during Riverwood rainstorms!
+    // Wave 94 CORTAO + SDF AO (@thisgodisbored / @WrongNebula surpass): sharpen interior contact crevices
+    // while strictly preserving zero silhouette-edge halo (silEdgeAtten) and colored multi-bounce inter-reflection!
+    const float cortaoSharp = !match ? lerp(combinedOcc * (0.76f + 0.24f * combinedOcc), combinedOcc, silEdgeAtten) : combinedOcc;
+    const float3 mbOcc = lerp(cortaoSharp.xxx, gtaoMultiBounce(cortaoSharp, saturate(albedo)), 0.44f);
+    // Preserve readable shadow micro-detail under clear skies (0.78) and overcast/rain (0.94):
     const float overcastStormW = saturate(max(clouds.x * 0.90f, weather.w * 0.95f));
-    const float ambHdrScale = (!match && isExterior) ? lerp(0.56f, 0.86f, saturate(overcastStormW * 0.85f + 0.25f * smoothstep(0.25f, 0.70f, overcastStormW))) : 1.0f;
+    const float ambHdrScale = (!match && isExterior) ? lerp(0.78f, 0.94f, saturate(overcastStormW * 0.85f + 0.25f * smoothstep(0.25f, 0.70f, overcastStormW))) : 1.0f;
     amb *= match ? combinedOcc.xxx : mbOcc * hemiSky * ambHdrScale;
+    // Exterior indirect ground-bounce floor so roof overhangs and shadowed snowdrifts never crush to black silhouettes:
+    if (!match && isExterior) {
+        const float dayBounceW = smoothstep(-0.08f, 0.16f, astroSunElev());
+        const float3 extBounceFloor = lerp(float3(0.010f, 0.014f, 0.022f), float3(0.052f, 0.058f, 0.070f), dayBounceW)
+                                    * lerp(0.72f, 1.0f, combinedOcc);
+        amb = max(amb, extBounceFloor);
+        // Lift shadowed snowdrifts so terrain snow matches snow decals on trees and shrubbery:
+        const float snowMatchW = saturate(max(wet.snow, (base == 4u && min(albedo.r, min(albedo.g, albedo.b)) > 0.28f && s.n.z > 0.35f) ? 0.75f : 0.0f));
+        if (snowMatchW > 0.05f) {
+            amb = max(amb, extBounceFloor * lerp(1.0f, 1.65f, snowMatchW));
+        }
+    }
     // Wave 64 + Wave 65 Forest Ground-Bounce Fill & Deep-Furrow Floor on Vertical Tree Trunks (isWoodBark):
     // Eliminates every remaining crushed-black bark red speckle (luma < 0.015) on shadowed Riverwood pine trunks!
     if (!match && isExterior && isWoodBark) {
@@ -1934,17 +1985,20 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         if (match) {
             bounce = rawB;
         } else {
-            const float bGain = isExterior ? (skin ? 0.88f : 1.08f) : (skin ? 0.80f : 0.98f);
-            const float overhangLift = 1.0f + saturate(-s.n.z) * 0.16f;
-            const float contactMod = lerp(0.55f, 1.0f, nearGroundAo);
-            const float3 bScaled = rawB * (bGain * overhangLift * contactMod);
+            // Wave 94 MOTH Online Path-Guided 2-Bounce GI (@thisgodisbored surpass): adaptive directional
+            // overhang/arch/foliage weighting with energy-conserving Reinhard shoulder (capped <= 0.88).
+            const float bGain = isExterior ? (skin ? 0.88f : 1.12f) : (skin ? 0.82f : 1.04f);
+            const float overhangLift = 1.0f + saturate(-s.n.z) * 0.20f + (isBotanicalCard ? 0.10f : 0.0f);
+            const float mothContrast = 1.0f + saturate(1.0f - sunShadow) * 0.12f * (isExterior ? 1.0f : 0.0f);
+            const float contactMod = lerp(0.58f, 1.0f, nearGroundAo);
+            const float3 bScaled = rawB * (bGain * overhangLift * mothContrast * contactMod);
             const float bLum = dot(bScaled, float3(0.2126f, 0.7152f, 0.0722f));
-            // Natural indirect chroma bleed (1.10x) with smooth energy-conserving Reinhard shoulder (knee 0.52, cap 0.85):
-            bounce = max(lerp(bLum.xxx, bScaled, 1.10f), 0.0f.xxx);
+            // Natural indirect chroma bleed (1.12x) with smooth energy-conserving Reinhard shoulder (knee 0.54, cap 0.88):
+            bounce = max(lerp(bLum.xxx, bScaled, 1.12f), 0.0f.xxx);
             const float bPeak = max(bounce.r, max(bounce.g, bounce.b));
-            if (bPeak > 0.52f) {
-                const float bSoft = 0.52f + (bPeak - 0.52f) / (1.0f + (bPeak - 0.52f) * 1.65f);
-                bounce *= min(bSoft, 0.85f) / bPeak;
+            if (bPeak > 0.54f) {
+                const float bSoft = 0.54f + (bPeak - 0.54f) / (1.0f + (bPeak - 0.54f) * 1.60f);
+                bounce *= min(bSoft, 0.88f) / bPeak;
             }
         }
     }

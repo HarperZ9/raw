@@ -872,17 +872,23 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
                 evalWorldAtmosphere(uSunS, uSkyZS, uSkyHS, uAmbUpS, uAmbDnS);
                 float3 physSky = lerp(hSky, lerp(uSkyHS, uSkyZS, saturate(max(sDir.z, 0.0f) * 2.2f)), 0.24f * (1.0f - overcastW * 0.78f));
                 const float pSkyL = max(dot(physSky, float3(0.2126f, 0.7152f, 0.0722f)), 0.04f);
-                physSky = lerp(physSky, pSkyL.xxx * float3(0.90f, 0.95f, 1.03f), overcastW * 0.84f) * 0.92f;
-                // Luminous physical solar disc + smooth multi-scale Mie atmospheric corona (eliminates flat white paper sticker sun!):
+                physSky = lerp(physSky, pSkyL.xxx * float3(0.90f, 0.95f, 1.03f), overcastW * 0.84f) * 0.78f;
+                // Smooth sky luminance shoulder before solar disc so daytime skies keep rich azure gradients and never clip white:
+                const float skyPk = max(physSky.r, max(physSky.g, physSky.b));
+                if (skyPk > 1.25f) {
+                    const float exS = skyPk - 1.25f;
+                    physSky *= (1.25f + exS / (1.0f + exS * 0.95f)) / skyPk;
+                }
+                // Luminous physical solar disc + smooth multi-scale Mie atmospheric corona (disciplined peak prevents bloom blowout):
                 if (sunDiscGate > 0.01f) {
                     const float rDisc = saturate(sunAng / 0.0068f);
                     const float muLimb = sqrt(max(1.0f - rDisc * rDisc, 0.0f));
                     const float3 eddLimb = float3(1.0f - 0.28f * (1.0f - muLimb), 1.0f - 0.42f * (1.0f - muLimb), 1.0f - 0.58f * (1.0f - muLimb));
                     const float3 sunCoreCol = lerp(float3(1.05f, 1.00f, 0.92f), float3(1.15f, 0.62f, 0.24f), lowS) * eddLimb;
                     const float3 mieCol = lerp(float3(1.00f, 0.95f, 0.86f), float3(1.05f, 0.56f, 0.22f), lowS);
-                    const float solarCore = smoothstep(0.99976f, 0.99996f, cosS) * 26.0f;
-                    const float innerAureole = pow(cosS, 240.0f) * 1.65f + pow(cosS, 42.0f) * 0.42f;
-                    const float wideMie = pow(cosS, 6.0f) * 0.16f * (1.0f - cover * 0.45f);
+                    const float solarCore = smoothstep(0.99976f, 0.99996f, cosS) * 5.5f;
+                    const float innerAureole = pow(cosS, 240.0f) * 0.55f + pow(cosS, 42.0f) * 0.16f;
+                    const float wideMie = pow(cosS, 6.0f) * 0.08f * (1.0f - cover * 0.45f);
                     physSky += (sunCoreCol * solarCore + mieCol * (innerAureole + wideMie)) * sunDiscGate;
                 }
                 // Wave 29 Target-Frame Curved-Planet Belt of Venus (Antitwilight Arch) & Rising Earth Shadow Band:
@@ -1148,7 +1154,8 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
     const float froxTBase = lerp(1.0f, frox.a, mapScale);
     const float froxT = lerp(froxTBase, pow(max(froxTBase, 1.0e-4f), 0.76f), midClearWarmW92);
     const float3 froxWarmTintW92 = lerp(1.0f.xxx, float3(1.04f, 0.99f, 0.76f), midClearWarmW92 * 0.80f);
-    const float3 froxScat = frox.rgb * (mapScale * lerp(1.0f, 0.75f, midClearWarmW92)) * froxWarmTintW92;
+    const float nightFroxAtten = lerp(1.0f, 0.20f, smoothstep(0.03f, -0.07f, astroSunElev()));
+    const float3 froxScat = frox.rgb * (mapScale * lerp(1.0f, 0.75f, midClearWarmW92) * nightFroxAtten) * froxWarmTintW92;
     const float3 shaftScatter = vol2D * (0.14f * mapScale * fgClear);
     const float3 scatter = froxScat + shaftScatter;
     // Wave 42 Physical Underwater Volumetrics: Pope & Fry Beer-Lambert marine absorption + 12-step refracted sun-shafts + glacial silt motes!
@@ -1223,9 +1230,10 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
         const float cloudMod = lerp(lerp(cloudModFloor, 0.96f, fogCloudVis * (1.0f - nightF * 0.65f)), 1.0f, horizonMelt);
         atmoCol = atmoCol * cloudMod + lerp(d65Mie, uSunF, 0.60f) * (mieHalo + fogSunPhase * fogCloudVis * (1.0f - nightF) * (1.0f - horizonMelt) * 0.06f);
         atmoCol *= rawFsc16TwilightFogMul(kirunaFarTw, 0.22f * fsc16FarW * (1.0f - saturate(weather.z * 1.4f + cloudCov * 0.85f)));
-        const float3 ambSkyF = max(float3(ambient[0].z + ambient[0].w, ambient[1].z + ambient[1].w, ambient[2].z + ambient[2].w), 0.03f.xxx);
+        const float3 ambSkyF = min(max(float3(ambient[0].z + ambient[0].w, ambient[1].z + ambient[1].w, ambient[2].z + ambient[2].w), 0.01f.xxx), 0.06f.xxx);
         const float overcastDeckF = saturate(cloudCov * 0.85f + weather.w * 0.45f + weather.z * 0.55f);
-        const float3 nightHorF = lerp(float3(0.028f, 0.044f, 0.078f), ambSkyF * float3(0.68f, 0.74f, 0.84f), overcastDeckF * 0.85f);
+        // Dark physically grounded night mountain fog (never glows grey-blue at night):
+        const float3 nightHorF = lerp(float3(0.004f, 0.007f, 0.014f), ambSkyF * float3(0.22f, 0.26f, 0.34f), overcastDeckF * 0.75f);
         atmoCol = lerp(atmoCol, nightHorF, nightF);
         // Wave 32 Dynamic Dry-Windstorm Particulate Haze (zero hardcoded blocks: activates ONLY during genuine dry
         // high-wind overcast storms, never during clear golden sunsets in Whiterun):

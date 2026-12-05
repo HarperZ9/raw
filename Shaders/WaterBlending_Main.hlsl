@@ -43,23 +43,17 @@ float LinearizeDepth(float z)
     return nearZ * farZ / (nearZ + z * (farZ - nearZ));
 }
 
-// Simple procedural caustic pattern using two overlapping noise octaves.
+// Analytical multi-directional Gerstner/JONSWAP wave caustic interference (zero 128x128 grid tiling).
 float CausticPattern(float2 worldXY, float time)
 {
-    float2 uv1 = worldXY * causticScale + float2(time * 0.03, time * 0.02);
-    float2 uv2 = worldXY * causticScale * 1.3 + float2(-time * 0.02, time * 0.04);
-
-    // Wrap to [0,1] for noise texture sampling.
-    uv1 = frac(uv1);
-    uv2 = frac(uv2);
-
-    // tNoise is 128x128 R8_UNORM procedural noise.
-    float n1 = tNoise.Load(int3(uint2(uv1 * 128.0) % 128, 0));
-    float n2 = tNoise.Load(int3(uint2(uv2 * 128.0) % 128, 0));
-
-    // Combine two octaves with sharpening.
-    float pattern = saturate((n1 + n2) - 0.6);
-    return pattern * pattern * causticIntensity;
+    float2 p = worldXY * max(causticScale, 0.002) * 6.2831853;
+    float w1 = sin(dot(p, float2( 0.866,  0.500)) + time * 1.15);
+    float w2 = sin(dot(p, float2(-0.500,  0.866)) * 1.37 - time * 0.92);
+    float w3 = sin(dot(p, float2( 0.259, -0.966)) * 1.83 + time * 1.41);
+    float w4 = sin(dot(p, float2(-0.966, -0.259)) * 2.41 - time * 1.63);
+    float focus = saturate(0.25 * (w1 + w2 + w3 + w4) * 0.5 + 0.5);
+    float ridge = pow(focus, 3.0);
+    return ridge * causticIntensity;
 }
 
 // Search radius for finding nearest non-water depth (in pixels).
@@ -120,9 +114,11 @@ void main(uint3 DTid : SV_DispatchThreadID)
         float4 worldPos = mul(clipPos, invViewProj);
         worldPos.xyz /= worldPos.w;
 
-        float caustic = CausticPattern(worldPos.xy, gameTime);
+        // Distance-damped caustic projection (prevents violent near-camera rippling)
+        float nearDamp = smoothstep(20.0, 110.0, linearZ);
+        float caustic = CausticPattern(worldPos.xy, gameTime) * nearDamp;
         float4 sceneColor = uBackbuffer[DTid.xy];
-        float3 causticColor = sunColor * caustic * 0.3;
+        float3 causticColor = sunColor * caustic * 0.24;
         uBackbuffer[DTid.xy] = float4(sceneColor.rgb + causticColor, sceneColor.a);
         return;
     }

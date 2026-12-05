@@ -104,10 +104,16 @@ float sampleCloudDensity(float3 worldPos, bool doDetail)
 {
     float hf = heightFraction(worldPos.z);
 
-    // Wind-displaced sampling coordinates
-    // Shape noise tiles at 128 units; scale world position for reasonable tiling
-    float3 shapeUVW = (worldPos + WindOffset) * 0.0003; // ~3333 world-unit period
-    float shape = ShapeNoise.SampleLevel(TrilinearSampler, shapeUVW, 0).r;
+    // 4D domain-warped non-axis-aligned macro coordinates (eliminates Cartesian grid pattern)
+    float2 rotXY = float2(worldPos.x * 0.809017 - worldPos.y * 0.587785,
+                          worldPos.x * 0.587785 + worldPos.y * 0.809017);
+    float3 warp = float3(sin(rotXY.y * 0.00041 + Time * 0.03) * 420.0,
+                         cos(rotXY.x * 0.00037 - Time * 0.025) * 420.0,
+                         sin((rotXY.x + rotXY.y) * 0.00029) * 140.0);
+    float3 shapeUVW  = (worldPos + WindOffset + warp) * 0.00027;
+    float3 shapeUVW2 = (float3(rotXY.x, rotXY.y, worldPos.z) + WindOffset * 0.65) * 0.00061;
+    float shape = ShapeNoise.SampleLevel(TrilinearSampler, shapeUVW, 0).r * 0.68
+                + ShapeNoise.SampleLevel(TrilinearSampler, shapeUVW2, 0).r * 0.32;
 
     // Height-weighted shape
     float hg = heightGradient(hf);

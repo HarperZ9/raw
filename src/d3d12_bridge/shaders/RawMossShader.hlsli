@@ -13,15 +13,16 @@
 
 #include "RawTotalMaterialOverhaul.hlsli"
 
-float rawMossEvalFrondShell(float2 worldXY, float shellFrac)
+float rawMossEvalFrondShell(float2 worldXY, float shellFrac, float distM)
 {
-    // Multi-scale velvet micro-tuft clusters (world-locked, irrational octave rotation)
-    const float tuftA = rawRebirthValue2D(worldXY * 14.5f + float2(shellFrac * 1.7f, shellFrac * 2.3f));
-    const float tuftB = rawRebirthValue2D(worldXY * 27.0f + float2(9.3f, 4.1f));
-    const float frond = tuftA * 0.62f + tuftB * 0.38f;
+    // Multi-scale velvet micro-tuft clusters with Nyquist distance attenuation (eliminates moss breathing/shimmer)
+    const float fineAtten = 1.0f - smoothstep(4.0f, 14.0f, distM);
+    const float tuftA = rawRebirthValue2D(worldXY * 10.5f + float2(shellFrac * 1.7f, shellFrac * 2.3f));
+    const float tuftB = lerp(0.5f, rawRebirthValue2D(worldXY * 22.0f + float2(9.3f, 4.1f)), fineAtten);
+    const float frond = tuftA * 0.68f + tuftB * 0.32f;
     // Upper shells are sparser fuzzy tips; base shell is dense velvety cushion
-    const float thresh = lerp(0.28f, 0.62f, shellFrac);
-    return smoothstep(thresh, thresh + 0.28f, frond);
+    const float thresh = lerp(0.30f, 0.60f, shellFrac);
+    return smoothstep(thresh, thresh + 0.30f, frond);
 }
 
 // Evaluates live 3D fuzzy velvet moss + alpine lichen and blends over HDR surface `col`.
@@ -103,9 +104,9 @@ bool rawRebirthApply3DMoss(
     const float invRayZ = 1.0f / max(abs(rayDir.z), 0.38f);
     const float ndlWrap = saturate((dot(N, L) + 0.45f) / 1.45f);
     const float ndv = saturate(dot(N, V));
-    // Grazing-angle microfiber velvet sheen (Charlie-inspired rim glow on fuzzy moss tips)
-    const float velvetSheen = pow(1.0f - ndv, 3.1f) * (0.35f + 0.65f * saturate(dot(N, L) * 0.5f + 0.5f));
-    const float backLight   = pow(saturate(dot(rayDir, L)), 2.4f) * max(sunIntensity, 0.20f);
+    // Bounded grazing microfiber sheen (eliminates ground moss glistening/shimmering)
+    const float velvetSheen = min(pow(1.0f - ndv, 3.6f) * (0.22f + 0.42f * saturate(dot(N, L) * 0.5f + 0.5f)), 0.32f);
+    const float backLight   = pow(saturate(dot(rayDir, L)), 2.6f) * min(max(sunIntensity, 0.15f), 1.2f);
 
     float3 mossAcc = float3(0.0f, 0.0f, 0.0f);
     float  mossAlpha = 0.0f;
@@ -114,12 +115,13 @@ bool rawRebirthApply3DMoss(
     const float3 baseMoss = lerp(float3(0.055f, 0.115f, 0.038f), float3(0.080f, 0.140f, 0.045f), hueShift);
     const float3 tipMoss  = lerp(float3(0.145f, 0.265f, 0.068f), float3(0.245f, 0.335f, 0.095f), hueShift);
 
+    const float parallaxFade = 1.0f - smoothstep(6.0f, 22.0f, distM);
     [unroll]
     for (int s = 2; s >= 0; --s) {
         const float hFrac = (float(s) + 0.5f) * (1.0f / 3.0f);
-        const float hM    = lerp(0.012f, 0.038f, hFrac);
+        const float hM    = lerp(0.010f, 0.032f, hFrac) * parallaxFade;
         const float2 pShell = worldM.xy - rayDir.xy * (hM * invRayZ);
-        const float frond = rawMossEvalFrondShell(pShell, hFrac);
+        const float frond = rawMossEvalFrondShell(pShell, hFrac, distM);
         const float a = frond * lerp(0.68f, 0.44f, hFrac) * (1.0f - mossAlpha);
 
         float3 frondCol = lerp(baseMoss, tipMoss, hFrac) * lerp(0.62f, 1.18f, hFrac) * (0.38f + 0.62f * ndlWrap);

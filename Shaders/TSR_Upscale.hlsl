@@ -107,10 +107,7 @@ void main(uint3 dtid : SV_DispatchThreadID)
         historyColor = SampleHistoryCatmullRom(historyUV);
     }
 
-    // ── Neighborhood clipping (AABB variance clip) ──────────────────
-    // Gather a 3x3 neighborhood from the current frame to compute color AABB
-    float3 neighborMin = float3(1e10, 1e10, 1e10);
-    float3 neighborMax = float3(-1e10, -1e10, -1e10);
+    // ── Neighborhood clipping (YCoCg variance clip at unjittered renderUV) ──
     float3 neighborMean = 0.0;
     float3 neighborM2 = 0.0;
 
@@ -120,11 +117,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
         [unroll]
         for (int dx = -1; dx <= 1; dx++)
         {
-            float2 sampleUV = displayUV + float2(dx, dy) * RcpRenderDims;
+            float2 sampleUV = renderUV + float2(dx, dy) * RcpRenderDims;
             float3 s = CurrentFrame.SampleLevel(PointClamp, sampleUV, 0).rgb;
 
-            neighborMin = min(neighborMin, s);
-            neighborMax = max(neighborMax, s);
             neighborMean += s;
             neighborM2 += s * s;
         }
@@ -135,9 +130,11 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float3 variance = max(neighborM2 - neighborMean * neighborMean, 0.0);
     float3 sigma = sqrt(variance);
 
-    // Variance-based AABB clip: tighter than min/max, reduces ghosting
-    float3 clipMin = neighborMean - sigma * 1.25;
-    float3 clipMax = neighborMean + sigma * 1.25;
+    // Velocity-tightened AABB clip (reduces ghosting, moss breathing, and vaseline smear)
+    float velMag = length(motionVec * float2(DisplayDims));
+    float gamma = lerp(0.95, 0.60, saturate(velMag * 0.12));
+    float3 clipMin = neighborMean - sigma * gamma;
+    float3 clipMax = neighborMean + sigma * gamma;
 
     // Clip history to the AABB
     float3 clippedHistory = clamp(historyColor.rgb, clipMin, clipMax);

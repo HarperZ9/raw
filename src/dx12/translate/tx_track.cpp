@@ -112,7 +112,9 @@ bool Tracker::Step(Local& l, uint32_t sub, uint32_t state)
 
 bool Tracker::Require(const std::shared_ptr<TrackedRes>& r, uint32_t sub, uint32_t state)
 {
-    if (!r || !r->res) return false;
+    const TrackedRes* rp = r.get();
+    const uintptr_t ru = reinterpret_cast<uintptr_t>(rp);
+    if (!rp || ru < 0x10000ull || ru >= 0x00007FFFFFFFFFFFull || (ru & 0x7ull) != 0 || !rp->res) return false;
     Local& l = Find(r);
     if (NoChange(l, state) || !Step(l, sub, state)) return false;
     Settle(l);
@@ -121,7 +123,9 @@ bool Tracker::Require(const std::shared_ptr<TrackedRes>& r, uint32_t sub, uint32
 
 bool Tracker::RequireAll(const std::shared_ptr<TrackedRes>& r, uint32_t state)
 {
-    if (!r || !r->res) return false;
+    const TrackedRes* rp = r.get();
+    const uintptr_t ru = reinterpret_cast<uintptr_t>(rp);
+    if (!rp || ru < 0x10000ull || ru >= 0x00007FFFFFFFFFFFull || (ru & 0x7ull) != 0 || !rp->res) return false;
     Local& l = Find(r);
     if (NoChange(l, state)) return false;
     // Fast-path whole-resource ALL_SUBRESOURCES barrier coalescing: replaces 11-48 per-subresource barriers

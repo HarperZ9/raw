@@ -4,6 +4,12 @@
 
 namespace raw::tx {
 
+static inline bool IsCanonicalPtr(const void* p)
+{
+    const uintptr_t u = reinterpret_cast<uintptr_t>(p);
+    return u >= 0x10000ull && u < 0x00007FFFFFFFFFFFull && (u & 0x7ull) == 0;
+}
+
 template <class T>
 void Context::SetShader(int stage, T* s)
 {
@@ -27,7 +33,9 @@ void Context::SetCB(int stage, UINT start, UINT n, ID3D11Buffer* const* b)
     }
     for (UINT i = 0; i < n && start + i < 14; ++i) {
         BufSlot& s = s_.st[stage].cb[start + i];
-        TBuffer* nb = b ? static_cast<TBuffer*>(b[i]) : nullptr;
+        ID3D11Buffer* rawB = b ? b[i] : nullptr;
+        if (rawB && !IsCanonicalPtr(rawB)) rawB = nullptr;
+        TBuffer* nb = static_cast<TBuffer*>(rawB);
         holds_.Assign(s.buf, nb);
         s.chunk = nb ? Pin(nb) : nullptr;
     }
@@ -72,7 +80,9 @@ void Context::SetSRV(int stage, UINT start, UINT n, ID3D11ShaderResourceView* co
     }
     StageState& s = s_.st[stage];
     for (UINT i = 0; i < n && start + i < 128; ++i) {
-        TSRV* nv = v ? static_cast<TSRV*>(v[i]) : nullptr;
+        ID3D11ShaderResourceView* rawV = v ? v[i] : nullptr;
+        if (rawV && !IsCanonicalPtr(rawV)) rawV = nullptr;
+        TSRV* nv = static_cast<TSRV*>(rawV);
         if (nv && stage != S_CS && TargetConflict(nv)) nv = nullptr;
         if (s.srv[start + i] == nv) continue;
         holds_.Assign(s.srv[start + i], nv);
@@ -130,7 +140,9 @@ STDMETHODIMP_(void) Context::IASetVertexBuffers(UINT start, UINT n, ID3D11Buffer
     bool changed = false;
     for (UINT i = 0; i < n && start + i < 32; ++i) {
         BufSlot& s = s_.vb[start + i];
-        TBuffer* nb = b ? static_cast<TBuffer*>(b[i]) : nullptr;
+        ID3D11Buffer* rawB = b ? b[i] : nullptr;
+        if (rawB && !IsCanonicalPtr(rawB)) rawB = nullptr;
+        TBuffer* nb = static_cast<TBuffer*>(rawB);
         const UINT stride = strides ? strides[i] : 0, offset = offsets ? offsets[i] : 0;
         if (s.buf == nb && s.stride == stride && s.offset == offset) continue;   // a rename sets D_VB itself
         holds_.Assign(s.buf, nb);

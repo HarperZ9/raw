@@ -113,9 +113,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
     {
         float r = moonAngle / MOON_ANGULAR;
 
-        // Phase illumination: simple Lambertian model
-        // MoonPhase: 0=new, 0.5=full, 1=new again
-        float phase = abs(2.0 * MoonPhase - 1.0);  // 0=new moon, 1=full moon
+        // Phase illumination: 0=new moon, 0.5=full moon (phase=1.0), 1=new moon
+        float phase = 1.0 - abs(2.0 * MoonPhase - 1.0);
 
         // Disc coordinates for phase terminator
         float2 discUV = float2(0.0, 0.0);
@@ -126,19 +125,19 @@ void main(uint3 DTid : SV_DispatchThreadID)
             discUV = float2(dot(toView, float3(1,0,0)), dot(toView, float3(0,0,1))) * r;
         }
 
-        // Phase mask: illuminate based on moon phase
-        float phaseMask = smoothstep(-0.1, 0.1, discUV.x * (2.0 * phase - 1.0) + phase);
-        phaseMask = lerp(phaseMask, 1.0, phase);  // full moon = fully lit
+        // Phase mask with subtle earthshine floor so unlit limb is never a flat black orb
+        float phaseMask = smoothstep(-0.12, 0.12, discUV.x * (2.0 * phase - 1.0) + (phase - 0.5) * 1.6);
+        phaseMask = lerp(max(phaseMask, 0.045), 1.0, smoothstep(0.85, 1.0, phase));
 
         // Soft edge
-        float edge = 1.0 - smoothstep(0.9, 1.0, r);
+        float edge = 1.0 - smoothstep(0.92, 1.0, r);
 
         // Atmospheric transmittance toward moon
         float3 moonTransmittance = SampleTransmittance(MoonZenithCos);
 
-        // Moon albedo ~ 0.12, illuminated by sun
-        float moonLuminance = 0.12 * SunLuminance * 0.01;  // much dimmer than sun
-        float3 moonColor = float3(0.9, 0.92, 1.0) * moonLuminance * phaseMask * edge;
+        // Physical moon albedo (~0.12) with calibrated night visibility
+        float moonLuminance = 0.12 * max(SunLuminance, 1.0) * 0.16;
+        float3 moonColor = float3(0.92, 0.94, 1.0) * moonLuminance * phaseMask * edge;
         result.rgb += moonColor * moonTransmittance;
     }
 

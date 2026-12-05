@@ -29,11 +29,11 @@ float KarisWeight(float3 c)
     return 1.0 / (1.0 + Luminance(c));
 }
 
-// Reversible Reinhard (inverse + forward) — preserves HDR highlight color ratios
-// Reference: Cinematic DOF v1.2.1, Frans Bouma
+// Safe bounded inverse Reinhard — prevents 1e6x HDR explosion when Luminance(c) >= 1.0
 float3 InverseReinhard(float3 c)
 {
-    return c / max(1.0 - Luminance(c), 1e-6);
+    float luma = min(Luminance(c), 0.94);
+    return c / max(1.0 - luma, 0.06);
 }
 
 float3 ForwardReinhard(float3 c)
@@ -108,8 +108,8 @@ void main(uint3 DTid : SV_DispatchThreadID)
 
     float3 avg = weightedSum / (totalWeight + 1e-6);
 
-    // Apply soft-knee threshold to extract only bright pixels
-    float3 bright = SoftThreshold(avg);
+    // Apply soft-knee threshold and physical bloom energy ceiling (prevents indoor/sky whiteout)
+    float3 bright = min(SoftThreshold(avg), float3(6.0, 6.0, 6.0));
 
     // Forward Reinhard: compress back to [0,1) range for bloom convolution
     bright = ForwardReinhard(bright);

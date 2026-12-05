@@ -55,19 +55,15 @@ float3 ReconstructWorldPos(uint2 pixelCoord, float depth)
 // Reconstruct a coarse normal from depth gradients (screen-space).
 float3 ReconstructNormal(uint2 pixelCoord)
 {
-    float dC = LinearDepth.Load(int3(pixelCoord, 0));
-    float dR = LinearDepth.Load(int3(pixelCoord + uint2(1, 0), 0));
-    float dD = LinearDepth.Load(int3(pixelCoord + uint2(0, 1), 0));
-
+    uint2 pR = uint2(min(pixelCoord.x + 1, screenWidth - 1), pixelCoord.y);
+    uint2 pD = uint2(pixelCoord.x, min(pixelCoord.y + 1, screenHeight - 1));
     float3 posC = ReconstructWorldPos(pixelCoord, tDepth.Load(int3(pixelCoord, 0)));
-    float3 posR = ReconstructWorldPos(pixelCoord + uint2(1, 0),
-                                       tDepth.Load(int3(pixelCoord + uint2(1, 0), 0)));
-    float3 posD = ReconstructWorldPos(pixelCoord + uint2(0, 1),
-                                       tDepth.Load(int3(pixelCoord + uint2(0, 1), 0)));
+    float3 posR = ReconstructWorldPos(pR, tDepth.Load(int3(pR, 0)));
+    float3 posD = ReconstructWorldPos(pD, tDepth.Load(int3(pD, 0)));
 
     float3 ddx = posR - posC;
     float3 ddy = posD - posC;
-    return normalize(cross(ddy, ddx));
+    return normalize(cross(ddy, ddx) + float3(0.0, 0.0, 1e-5));
 }
 
 // LOD distance threshold — only apply correction beyond this depth (game units).

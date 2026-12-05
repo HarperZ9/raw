@@ -152,13 +152,13 @@ void main(uint3 DTid : SV_DispatchThreadID)
     // Read existing scene color.
     float4 sceneColor = uBackbuffer[DTid.xy];
 
-    // ── Sun translucency ────────────────────────────────────────────────
-    float sunTranslucency = ComputeTranslucency(viewDir, sunDirection, normal, 0.5);
-    float3 sunContrib = sunColor * sunTranslucency * subsurfaceStrength;
+    // ── Sun translucency & wrapped soft-blade diffuse ──────────────────
+    float sunTranslucency = pow(saturate(dot(viewDir, normalize(-(sunDirection + normal * 0.55)))), 2.8);
+    float wrapNdotL = saturate((dot(normal, sunDirection) + 0.45) / 1.45);
+    float3 sunContrib = sunColor * (sunTranslucency * subsurfaceStrength + wrapNdotL * 0.24);
 
-    // ── Ambient fill ────────────────────────────────────────────────────
-    // Hemisphere-based ambient: lerp upper/lower by normal.z.
-    float hemiBlend = normal.z * 0.5 + 0.5;
+    // ── Ambient fill with subtle distance-softened hemisphere grounding ─
+    float hemiBlend = lerp(0.35, 1.0, normal.z * 0.5 + 0.5);
     float3 ambientContrib = ambientColor * ambientBoost * hemiBlend;
 
     // ── Multi-light translucency via ClusteredLighting ──────────────────

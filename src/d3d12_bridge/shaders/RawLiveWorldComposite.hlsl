@@ -465,9 +465,10 @@ void cs_live_world_composite(uint3 dtid : SV_DispatchThreadID)
         const float maxCh     = max(alb.r, max(alb.g, alb.b));
         const float minCh     = min(alb.r, min(alb.g, alb.b));
         const float sat       = (maxCh > 1.0e-4f) ? ((maxCh - minCh) / maxCh) : 0.0f;
-        const float snowSurfW = saturate((albLum - 0.34f) * 3.2f) * saturate(1.0f - (sat - 0.24f) * 3.0f);
+        // Smooth height/slope/albedo transition (eliminates sharp terrain/snow vertex blending cutoffs)
+        const float snowSurfW = smoothstep(0.28f, 0.62f, albLum) * saturate(1.0f - (sat - 0.24f) * 2.6f);
         const float seasonW   = saturate(waterAndCaustics.w * 4.5f);
-        const float snowMask  = max(snowSurfW, seasonW * 0.85f) * saturate((N.z - 0.45f) * 2.5f);
+        const float snowMask  = max(snowSurfW, seasonW * 0.85f) * smoothstep(0.32f, 0.72f, N.z);
 
         if (snowMask > 0.05f) {
             const float2 edgeD    = min(snowUv, 1.0f - snowUv);
@@ -497,6 +498,13 @@ void cs_live_world_composite(uint3 dtid : SV_DispatchThreadID)
             col += sC * (rim * 0.085f * wSnow);
             col *= lerp(1.0f, 0.72f, slush * 0.65f * wSnow);
             col += (sC * 0.12f + float3(0.05f, 0.08f, 0.12f)) * (blkIce * 0.55f + sparkle * 0.18f) * wSnow;
+            // Nocturnal starlight/moonlight snow albedo floor so night snow matches surrounding boreal foliage
+            const float nightW = saturate(1.0f - sunDir.w * 3.2f);
+            const float curLum = dot(col, float3(0.2126f, 0.7152f, 0.0722f));
+            if (nightW > 0.02f && curLum < 0.095f) {
+                const float lift = saturate((0.095f - curLum) * 9.0f) * nightW * wSnow;
+                col += float3(0.068f, 0.082f, 0.112f) * max(albLum, 0.45f) * lift;
+            }
             modified = true;
         }
     }

@@ -79,11 +79,13 @@ void FramePacingGovernor::Reset() noexcept {
 void FramePacingGovernor::ApplyQualityMultipliers() noexcept {
     const float q = ClampF(m_state.qualityFactor01, 0.0f, 1.0f);
     m_state.qualityFactor01     = q;
-    m_state.renderScale         = LerpF(m_cfg.minRenderScale, 1.0f, q);
-    m_state.volumetricQuality01 = LerpF(0.50f,                1.0f, q);
-    m_state.shadowDistanceScale = LerpF(0.65f,                1.0f, q);
-    m_state.floraLodScale       = LerpF(0.60f,                1.0f, q);
-    m_state.giRayBudget01       = LerpF(0.50f,                1.0f, q);
+    // Prioritize crisp spatial resolution (>=0.85) and stable distant shadows (>=0.82)
+    // while shedding volumetric/GI cost first under heavy load (eliminates vaseline blur & shadow pop).
+    m_state.renderScale         = LerpF(std::max(m_cfg.minRenderScale, 0.85f), 1.0f, q);
+    m_state.volumetricQuality01 = LerpF(0.40f,                                 1.0f, q);
+    m_state.shadowDistanceScale = LerpF(0.82f,                                 1.0f, q);
+    m_state.floraLodScale       = LerpF(0.75f,                                 1.0f, q);
+    m_state.giRayBudget01       = LerpF(0.45f,                                 1.0f, q);
 }
 
 void FramePacingGovernor::Step(double frameMs) noexcept {

@@ -90,15 +90,15 @@ LodTransitionBands ComputeSeamlessLodBands(const LodTransitionInput& in) {
     if (rawL0 < out.activeGridRadiusU) out.hasBandGap = true;
     if (rawL1 <= rawL0 || rawMax <= rawL1) out.hasBandInversion = true;
 
-    // Enforce monotonic, seamless LOD4 -> LOD8 -> LOD16 -> LOD32 progression with zero pop/hole gaps.
+    // Enforce monotonic, seamless LOD4 -> LOD8 -> LOD16 -> LOD32 progression with wider overlap bands.
     out.lod4StartU  = out.activeGridRadiusU;
-    out.lod8StartU  = std::max(out.lod4StartU + kCellWorldSizeU * 2.0f, rawL0 * std::min(mult, 1.5f));
+    out.lod8StartU  = std::max(out.lod4StartU + kCellWorldSizeU * 3.0f, rawL0 * std::min(mult, 1.6f));
     out.lod16StartU = std::max(out.lod8StartU * 1.45f, rawL1);
     out.lod32StartU = std::max(out.lod16StartU * 1.35f, rawMax);
 
-    out.lod4BlendWidthU  = std::clamp(out.activeGridRadiusU * 0.18f, 1024.0f, 4096.0f);
-    out.lod8BlendWidthU  = std::clamp((out.lod8StartU - out.lod4StartU) * 0.12f, 2048.0f, 8192.0f);
-    out.lod16BlendWidthU = std::clamp((out.lod16StartU - out.lod8StartU) * 0.12f, 4096.0f, 16384.0f);
+    out.lod4BlendWidthU  = std::clamp(out.activeGridRadiusU * 0.24f, 1536.0f, 6144.0f);
+    out.lod8BlendWidthU  = std::clamp((out.lod8StartU - out.lod4StartU) * 0.16f, 3072.0f, 10240.0f);
+    out.lod16BlendWidthU = std::clamp((out.lod16StartU - out.lod8StartU) * 0.16f, 6144.0f, 20480.0f);
     // Skirt depth scales conservatively with LOD band to hide micro-cracks without piercing underwater caves.
     out.skirtClampDepthU = std::clamp(256.0f + (mult - 1.0f) * 192.0f, 192.0f, 640.0f);
     return out;

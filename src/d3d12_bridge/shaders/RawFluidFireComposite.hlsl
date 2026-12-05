@@ -208,8 +208,8 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float dLen = length(hitRel - eyeRel);
         sceneDist = (isnan(dLen) || isinf(dLen)) ? 1.0e7f : dLen;
     }
-    // On sky pixels, tighten raymarch extent to active near-field fire range so distant smudges never bleed onto sky.
-    const float skyCapT = isSkyPixel ? min(tEnter + domainMinW.w * 1.15f, 1200.0f) : tExit;
+    // On sky pixels, tightly clamp raymarch extent so flames/smoke stay anchored on hearths and never hover in sky
+    const float skyCapT = isSkyPixel ? min(tEnter + domainMinW.w * 0.62f, 520.0f) : tExit;
     const float tMax = min(min(tExit, skyCapT), sceneDist);
     if (tMax <= tEnter + 0.25f) {
         return;
@@ -249,15 +249,15 @@ void cs_fire_composite(uint3 dtid : SV_DispatchThreadID)
         const float3 pAbs = rayOriginAbs + rayDir * t;
         const float3 uvw = (pAbs - boxMin) * domainInvSpanW.xyz;
 
-        // Smooth 3D box-edge fade over outer 8% of volume so cube boundaries are 100% invisible.
+        // Smooth 3D box-edge fade + crisp 16u contact feather (eliminates candle/horn edge halo artifacting)
         const float3 edgeD = min(uvw, 1.0f.xxx - uvw);
-        const float edgeFade = smoothstep(0.0f, 0.11f, min(edgeD.x, min(edgeD.y, edgeD.z))) * (isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f)));
+        const float contactDepth = isSkyPixel ? 1.0f : smoothstep(0.0f, 16.0f, max(sceneDist - t, 0.0f));
+        const float edgeFade = smoothstep(0.0f, 0.14f, min(edgeD.x, min(edgeD.y, edgeD.z))) * contactDepth;
         if (edgeFade <= 1.0e-4f) {
             continue;
         }
 
-        // Sub-voxel domain-warped curl jitter + smooth 48u scene-depth contact feather (eliminates 64^3 orange voxel cubes on boulders/walls!):
-        const float contactFade = isSkyPixel ? 1.0f : smoothstep(0.0f, 48.0f, max(sceneDist - t, 0.0f));
+        const float contactFade = contactDepth;
         if (contactFade <= 0.005f) { break; }
         const float3 curlJit = float3(
             fireCompNoise3(pAbs * 0.09f + float3(0.0f, 0.0f, -camPosW.w * 2.4f)) - 0.5f,

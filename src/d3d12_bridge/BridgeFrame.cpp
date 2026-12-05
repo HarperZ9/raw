@@ -486,6 +486,8 @@ void D3D12Bridge::Impl::EmitLiveTelemetry(bool rtActive)
 bool D3D12Bridge::Impl::StepFluidSimOnQueue(bool isInterior)
 {
     if (!fluidReady || !fluidSim.Ready() || !queue || !fluidList || !fluidFence || !fluidEvent) return false;
+    // Skip heavy 3D Navier-Stokes fire/water compute + fence stall while in map/menus (eliminates menu chug)
+    if (lighting.menuPaused && fluidStepFrames > 0ull) return true;
 
     const uint32_t slot = fluidSlot;
     if (fluidSlotVal[slot] > 0 && fluidFence->GetCompletedValue() < fluidSlotVal[slot]) {
@@ -676,6 +678,8 @@ bool D3D12Bridge::Impl::StepXpbdSimOnQueue(bool isInterior)
     if (!xpbdSimReady || !xpbdSim || !xpbdSim->Ready() || !queue || !xpbdList || !xpbdFence || !xpbdEvent) {
         return false;
     }
+    // Skip 4-substep XPBD physics compute + fence stall while in map/menus
+    if (lighting.menuPaused && xpbdStepFrames > 0ull) return true;
 
     const uint32_t slot = xpbdSlot;
     if (xpbdSlotVal[slot] > 0 && xpbdFence->GetCompletedValue() < xpbdSlotVal[slot]) {
@@ -2583,12 +2587,20 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
                             !m->streamedTerrainGpu.empty() && m->meshHost.TerrainReady() &&
                             LightingPassUniform(m->pass.get(), &terrainU, &terrainUb);
     static const int s_standaloneSims = GetPrivateProfileIntA("D3D12Bridge", "StandaloneSims", 0, "d3d11_proxy.ini");
+    static const int s_fluidSimEnabled = GetPrivateProfileIntA("D3D12Bridge", "FluidSim", 1, "d3d11_proxy.ini");
+    static const int s_liveWorldSolvers = GetPrivateProfileIntA("D3D12Bridge", "LiveWorldSolvers", 1, "d3d11_proxy.ini");
     const bool allowStandalone = (s_standaloneSims != 0);
-    const bool runFluid = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
+    const bool allowLiveSolvers = allowStandalone || (s_liveWorldSolvers != 0);
+    // Wave 96 Cohesion & Water Solver Fix:
+    // Wire all unique non-redundant live GPU world solvers (SWE Water + 64^3 NS Fire, GPU Hi-Z Occlusion Culling,
+    // GPU XPBD Softbody, GPU Weather Particles, GPU Water Caustics, GPU Snow Deform, GPU Grass Wind) directly to
+    // FluidSim=1 / LiveWorldSolvers=1 instead of leaving them dark behind StandaloneSims=0!
+    // Redundant LightingPass-duplicate standalone passes remain cleanly gated on StandaloneSims.
+    const bool runFluid = (s_fluidSimEnabled != 0) && m->cfg.lightingPass && m->lighting.valid && m->fluidReady && m->fluidSim.Ready();
     const bool runRadiance = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid &&
                              m->radianceReady && m->radianceHost.ScreenGIReady();
-    const bool runXpbd = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();
-    const bool runGpuCull = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuCullReady && m->gpuCull &&
+    const bool runXpbd = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->xpbdSimReady && m->xpbdSim && m->xpbdSim->Ready();
+    const bool runGpuCull = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->gpuCullReady && m->gpuCull &&
                             m->gpuCull->Ready() && m->depthIn.res12 != nullptr;
     const bool runLightClusters = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->lightClustersReady &&
                                   m->lightClusters && m->lightClusters->Ready();
@@ -2607,20 +2619,20 @@ bool D3D12Bridge::Execute(ID3D11Resource* colorSrc, ID3D11Resource* colorDst,
     const bool runPostCinematic = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->postCinematicReady &&
                                   m->postCinematic && m->postCinematic->Ready() &&
                                   m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runGpuParticles = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
+    const bool runGpuParticles = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->gpuParticlesReady &&
                                  m->gpuParticles && m->gpuParticles->Ready();
     const bool runTsrUpscale = allowStandalone && !anyPipelineDebugView && m->cfg.lightingPass && m->lighting.valid && m->tsrUpscaleReady &&
                                m->tsrUpscale && m->tsrUpscale->Ready() &&
                                m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr;
-    const bool runWaterCaustics = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
+    const bool runWaterCaustics = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->waterCausticsReady &&
                                   m->waterCaustics && m->waterCaustics->Ready();
-    const bool runSnowDeform = allowStandalone && m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
+    const bool runSnowDeform = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && m->snowDeformReady &&
                                m->snowDeform && m->snowDeform->Ready();
     LiveWorldBridgeRuntime& lwRt = GetLiveWorldRuntime(m.get());
     if (m->cfg.lightingPass && m->lighting.valid && m->dev12 && m->queue) {
         lwRt.EnsureInit(m->dev12.Get(), m->queue.Get(), m->log);
     }
-    const bool runGrassWind = allowStandalone && m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
+    const bool runGrassWind = allowLiveSolvers && m->cfg.lightingPass && m->lighting.valid && lwRt.grassReady && lwRt.grassWind && lwRt.grassWind->Ready();
     const bool runLiveWorld = (allowStandalone || lwRt.activeDebugView != 0u) &&
                               m->cfg.lightingPass && m->lighting.valid && lwRt.liveWorldReady && lwRt.liveWorld &&
                               lwRt.liveWorld->Ready() && m->colorOut.res12 != nullptr && m->depthIn.res12 != nullptr &&

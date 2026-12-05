@@ -146,23 +146,29 @@ void cs_froxel_inject(uint3 dtid : SV_DispatchThreadID)
     const float noiseAmp = gWeatherAndNoise.z;
     if (noiseAmp > 1.0e-4f)
     {
-        const float3 advP = worldPos * gWeatherAndNoise.w - gWindAndPhase.xyz * gPrevCamPosAndTime.w;
-        const float n0 = ValueNoise3D(advP);
-        const float n1 = ValueNoise3D(advP * 2.03f + float3(11.3f, 5.7f, 2.9f));
-        const float fbm = 0.65f * n0 + 0.35f * n1;
-        wispFactor = max(0.25f, 1.0f + noiseAmp * (fbm * 2.0f - 1.0f));
+        // 4D domain-warped non-axis-aligned mountain/valley mist (matches 4D cloud weather advection)
+        const float t4d = gPrevCamPosAndTime.w;
+        const float3 advP = worldPos * gWeatherAndNoise.w - gWindAndPhase.xyz * t4d;
+        const float3 warp = float3(sin(advP.y * 0.73f + t4d * 0.14f), cos(advP.x * 0.67f - t4d * 0.11f), sin(advP.z * 0.51f + t4d * 0.08f)) * 0.55f;
+        const float n0 = ValueNoise3D(advP + warp);
+        const float3 rotP = float3(advP.x * 0.809f - advP.y * 0.588f, advP.x * 0.588f + advP.y * 0.809f, advP.z * 1.15f);
+        const float n1 = ValueNoise3D(rotP * 2.07f + float3(11.3f, 5.7f, 2.9f) - gWindAndPhase.xyz * (t4d * 0.35f));
+        const float fbm = 0.62f * n0 + 0.38f * n1;
+        wispFactor = max(0.22f, 1.0f + noiseAmp * (fbm * 2.0f - 1.0f));
     }
 
     const float sigmaT = max(0.0f, baseDensity * heightFactor * weatherBoost * wispFactor);
     const float sigmaS = sigmaT * scatterAlbedo;
 
-    // 2. Directional Sun/Moon Henyey-Greenstein Mie forward scattering + ambient sky scatter
+    // 2. Directional Sun/Moon Henyey-Greenstein Mie forward scattering + dynamic sunset/twilight sky-reactive mountain fog
     const float3 sunDir = gSunDirAndInt.xyz;
     const float  cosSun = dot(rayDirJ, sunDir);
     const float  hgSun  = HenyeyGreenstein(cosSun, gWindAndPhase.w);
+    const float  sunsetFactor = saturate(1.0f - abs(sunDir.z) * 2.8f);
+    const float3 dynamicFogAmb = lerp(gAmbColAndJitterZ.xyz, gSunColAndAmbInt.xyz * float3(1.12f, 0.74f, 0.52f), sunsetFactor * 0.62f);
 
-    float3 lightingIn = gSunColAndAmbInt.xyz * (gSunDirAndInt.w * hgSun)
-                      + gAmbColAndJitterZ.xyz * (gSunColAndAmbInt.w * kInv4Pi);
+    float3 lightingIn = gSunColAndAmbInt.xyz * (gSunDirAndInt.w * (hgSun + 0.14f * sunsetFactor))
+                      + dynamicFogAmb * (gSunColAndAmbInt.w * kInv4Pi);
 
     // 3. Up to 16 local point/torch/campfire lights with physically-attenuated inverse-square scatter
     const uint lightCount = min(gGridAndLights.w, 16u);

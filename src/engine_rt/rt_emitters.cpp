@@ -19,7 +19,7 @@ namespace {
 using Fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t);
 constexpr uint32_t kSetupGeometry = 6;
 constexpr size_t kMaxRaw = 1024, kMaxOut = 128;
-constexpr float kMerge = 48.0f;
+constexpr float kMerge = 28.0f;
 
 struct Raw { const void* geo; float pos[3], radius, color[3]; uint32_t flags; };
 Fn g_origEffect = nullptr, g_origParticle = nullptr, g_origLighting = nullptr;
@@ -95,16 +95,17 @@ bool ReadDraw(uint64_t pass, Raw* r, char* path, size_t pathMax) {
         std::memcpy(r->pos, geo + 0xE4, 12);
         std::memcpy(&r->radius, geo + 0xF0, 4);
         const char* p = *reinterpret_cast<const char* const*>(mat + 0x70);
-        // Replace Skyrim's static 2011 2D mountain-fog, cloud, and giant valley-mist billboard cards with RAW's
-        // world-locked 160x90x64 3D Froxel Volumetric Participating Media by cleanly zeroing their material alpha.
-        if (r->radius >= 260.0f && p) {
+        // Replace Skyrim's static 2011 2D mountain-fog, cloud, waterfall-spray, and valley-mist billboard cards with RAW's
+        // world-locked 160x90x64 3D Froxel Volumetric Participating Media and kinetic water solver by zeroing their alpha.
+        if (r->radius >= 160.0f && p) {
             char mBuf[96] = {};
             for (size_t i = 0; i + 1 < sizeof mBuf && p[i]; ++i) {
                 const char c = p[i];
                 mBuf[i] = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
             }
             if (std::strstr(mBuf, "mountainfog") || std::strstr(mBuf, "fxclouds") ||
-                std::strstr(mBuf, "fxmist") || std::strstr(mBuf, "fxfog") || std::strstr(mBuf, "fxlowfog")) {
+                std::strstr(mBuf, "fxmist") || std::strstr(mBuf, "fxfog") || std::strstr(mBuf, "fxlowfog") ||
+                std::strstr(mBuf, "fxwaterfall")) {
                 *reinterpret_cast<float*>(const_cast<uint8_t*>(mat) + 0x54) = 0.0f;
             }
         }

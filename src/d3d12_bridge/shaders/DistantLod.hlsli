@@ -133,6 +133,11 @@ float3 distantLit(int3 ip, float2 at, float d) {
     const bool rt = (flags.x & FLAG_RT) != 0u;
     float sh = (flags.x & FLAG_SHADOWS) == 0u ? 1.0f : (flags.x & FLAG_CASCADES) != 0u ? cascadeShadow(p, d, true) : Mask.Load(ip).x;
     if (rt && sunColour.w > 0.5f) { sh = min(sh, RtVis.Load(ip).x); }
+    // Long-distance directional self-shadowing past cascade max range so distant ridges and forests stay sculpted:
+    if (sunColour.w > 0.5f && zDist > 3200.0f) {
+        const float farSelfSh = smoothstep(-0.08f, 0.28f, dot(n, sunDir.xyz));
+        sh = min(sh, lerp(1.0f, farSelfSh, smoothstep(3200.0f, 8000.0f, zDist)));
+    }
     float cloudVisLod = 1.0f;
     if (sunColour.w > 0.5f && (flags.x & FLAG_CLOUDS) != 0u && clouds.x > 0.005f) {
 #ifdef RAW_HAS_UNIFIED_CLOUD_SHADOW

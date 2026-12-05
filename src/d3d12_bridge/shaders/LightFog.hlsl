@@ -845,8 +845,10 @@ float4 fs(float4 at : SV_Position) : SV_Target0 {
             const float moonElevGate = 1.0f - smoothstep(-0.04f, 0.06f, aElev);
             const float moonLumF = dot(lit.rgb, float3(0.2126f, 0.7152f, 0.0722f));
             const float masserWarm = saturate((lit.r - lit.b) * 6.5f) * smoothstep(0.015f, 0.06f, moonLumF);
-            const float moonMask = max(smoothstep(0.035f, 0.18f, moonLumF), masserWarm);
-            const float moonKeep = isVanillaSkyStrip ? 0.0f : (moonElevGate * (isMoonGeom ? 1.0f : (moonMask * (1.0f - smoothstep(0.985f, 0.996f, cosS)))));
+            const float moonMask = max(smoothstep(0.025f, 0.16f, moonLumF), masserWarm);
+            // Never stamp an unlit black orb over the night sky: gate moon geometry strictly by illuminated moonMask
+            // so the unlit lunar hemisphere blends seamlessly into stars, atmosphere, and subtle earthshine!
+            const float moonKeep = isVanillaSkyStrip ? 0.0f : (moonElevGate * moonMask * (1.0f - smoothstep(0.985f, 0.996f, cosS)));
             // Full 24-Hour Dynamic Skybox matched continuously to cloud-deck horizon luminance (eliminates black horizon band
             // seen in 01.33.15.97.png & 01.31.56.65.png when overcast/snow clouds sit above the horizon!):
             const float hUp = saturate(sDir.z);
